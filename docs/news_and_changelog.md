@@ -2,9 +2,33 @@
 
 Collection-wide news and change history for the DaSiWa Custom Nodes — one place to see what changed across every node. Per-node deep dives (UI guides, wiring, options) stay in their own docs, linked from the README.
 
-This changelog covers **2026-07-05 → 2026-09-28**. Older history lives in the git log. Entries within each section are listed **newest first**.
+This changelog covers **2026-07-05 → 2026-10-05**. Older history lives in the git log. Entries within each section are listed **newest first**.
 
 ## News
+
+- **Prompt Writer and opt-in Forge vision (10-05, 0.4.78):** Integrates PR #67 and #68 with editable model prompting guides, the simple LLM Prompt Writer and optional labelled REF2VA vision. Workflow Settings fallback requires operator opt-in and is disabled in multi-user mode; endpoint/key sources stay paired. Server model discovery is cached and off-thread. Numeric prompt weights and user prefixes are preserved. Forge vision uses a consistent output contract, warns on incomplete descriptions, and invalidates drafts when toggled; mixed references retain the normal path. Existing node IDs and old blind drafts remain compatible. [LLM guide →](llm_nodes.md)
+
+- **Shared LLM backend and model-aware rewriting (10-04, 0.4.77):** LLM Analyze adds PromptForge-backed H3, Wan 2.2, LTX, Krea2, Anima and Illustrious presets. Model loading, server transports and H3 prompt construction have node-independent owners shared with Director Forge. Operator-configured OpenAI-compatible/Ollama servers support workflow execution without storing endpoints or API keys in graphs; local GGUF vision messages also use shared construction. Existing node IDs, widgets, legacy presets, custom system instructions and optional text input remain compatible. Director settings, routes, reference handling and continuation behavior are unchanged. [LLM guide →](llm_nodes.md)
+
+- **H3 Forge picture labels and shot planning (10-04, 0.4.76):** PR #65 adds labelled REF2VA casts, Auto/1–5 shots with per-shot descriptions, cut-time repair, and typed REF2VA validation without false empty-field warnings. Separate legacy pictures remain separate beyond four characters and partially labelled groups keep their identity. Drafts retain shot descriptions; older drafts clear unrelated shot text. New image-only labelled REF2VA drafts send instructions rather than pixels to the writer; mixed/saved references keep the full definitions and vision path. Cut repair retains millisecond precision, quoted dialogue is accepted, and music heuristics warn without erasing requested accompaniment. Shots is correctly hidden during continuity. Presence penalty is explicitly zero for remote writers, llama-swap unload accepts plain-text success, and repetitive drafts are rejected before Apply. [Director guide →](minimax_h3_director.md#prompt-forge-optional)
+
+- **H3 Continuity consecutive-run fix (10-03, 0.4.75):** Re-running capture or continuation with a cached Director Guide now creates a fresh checkpoint ID at Append & Stage. This prevents `FileExistsError` / Windows `WinError 183` on the second run without overwriting previous checkpoints or changing the selected source ([#64](https://github.com/darksidewalker/ComfyUI-DaSiWa-Nodes/issues/64)).
+
+- **H3 Continuity migration and Director controls (10-03, Git fix after 0.4.74):** Older active continuations keep their saved added length when converted to Duration. Legacy next-action ideas stay in the action section of structured REF2VA prompts, without changing definitions or music; uppercase section headers are accepted too. Native Director Duration/FPS callbacks work in the current frontend, and migration/save-reload are tested in classic canvas and Nodes 2.0. Capture remains opt-in. Package version unchanged; no new Registry release. [Workflow migration →](h3_continuity.md#loading-older-workflows)
+
+- **Workflow restoration and H3 audio-lock capture (10-03, 0.4.74):** The Wildcard & Preset Prompt Builder restores saved picker selections and weights after loading workflows or images, preserving them on the next interaction ([#62](https://github.com/darksidewalker/ComfyUI-DaSiWa-Nodes/issues/62)). H3 Continuity accepts native latent-mask and AV split/concat nodes before the sampler, including externally encoded locked audio, while still requiring the video latent to originate from the matching Director Guide ([#58](https://github.com/darksidewalker/ComfyUI-DaSiWa-Nodes/issues/58)). [Audio-lock wiring →](h3_continuity.md#wiring)
+
+- **Seamless Loop documentation, 0.4.72:** Condensed usage and model guidance, retained relevant references, and corrected the documented `exact_endpoint` default to **off**. [Usage and references →](seamless_loop.md)
+
+- **H3 Forge reference intent and structured continuity, 0.4.71:** Pose/custom image roles with saved instructions and keep/ignore notes; reference metadata travels with workflows and reference-file packs. Continuity Forge can directly include timeline references, defaults to a six-section REF2VA draft when they are included, and carries existing definitions forward with safe media-link remapping. The Director's model-free Insert Prompt Structure supports the active Continuity prompt, retaining next-action text and existing definitions; Forge has no separate template/identity editor. Structured prompts retain definitions through native continuation assembly. [Director guide →](minimax_h3_director.md#prompt-forge-optional) · [Continuity guide →](h3_continuity.md#structured-ref2va-continuation-without-manual-assembly)
+
+- **Seamless Loop, 0.4.69:** New automatic `IMAGE`-batch loop node with native RIFE/FILM safetensors selection, multi-metric overlap/trim analysis, bidirectional morphing and bounded exposure matching. Optional exact endpoint copying guarantees first/last tensor equality, not artifact-free motion or lossless video encoding. [Usage and research →](seamless_loop.md)
+
+- **Attention patch retired, 0.4.68:** Patch Comfy Kitchen Attention is deprecated and removed from the nodepack, registry, and issue-form options. MiniMax H3 Cache remains supported. In older workflows, remove the retired node and reconnect its incoming `MODEL` to its downstream consumer. README layout and asset changes are retained. [Migration notes →](minimax_h3_cache.md#retired-attention-patch)
+
+- **Lable (DaSiWa), 0.4.67:** Integrated workflow annotations for classic canvas and Nodes 2.0, with font previews, RGB/HEX colors, eyedropper, embedded images, precise numeric controls, and opacity-safe native node colors. [Label guide →](lable.md)
+
+- **System Monitor Ultra compact (09-30, 0.4.66):** Optional mode switches from the default Lite top bar to a right-docked card with every enabled metric visible and no internal scrollbar. Switching back restores Lite's top row and saved width. [Monitor guide →](system_monitor.md#ultra-compact)
 
 - **System Monitor layout (09-28, 0.4.64, #59):** Lite defaults to its own top row instead of crowding ComfyUI controls; a horizontal-only resize handle wraps complete meters without cropping their values. The drag grip stays meter-height. The monitor reattaches after ComfyUI rebuilds its toolbar when the Properties panel toggles. The settings menu opens within the viewport, and background/content opacity controls are independently adjustable. The Free Memory button remains beside the top controls in every monitor placement. [Monitor guide →](system_monitor.md)
 
@@ -80,6 +104,10 @@ Quick reference for the version bumps inside this window, newest first:
 
 | Version | Date | Headline |
 |---|---|---|
+| 0.4.76 | 10-04 | H3 Forge picture labels, per-shot descriptions and typed REF2VA validation; reviewed compatibility and prompt-repair fixes (#65) |
+| 0.4.75 | 10-03 | Fix H3 Continuity checkpoint collisions on consecutive runs with cached Guide outputs (#64) |
+| 0.4.74 | 10-03 | Restore wildcard picker selections after workflow/image loading (#62); allow native audio-lock latent paths with H3 Continuity capture (#58) |
+| 0.4.66 | 09-30 | System Monitor optional Ultra compact mode, right-docked when selected, all enabled metrics visible |
 | 0.4.64 | 09-28 | System Monitor independent default row, remount on Properties toggle, horizontal wrapping resize, viewport-aware menu and opacity controls (#59) |
 | 0.4.63 | 09-28 | H3 Forge explicit subject-aware picture groups and split-definition warning |
 | 0.4.62 | 09-27 | H3 Continuity PyAV media path and single-frame fixes; seam-aware prompts, canvas/serialization fixes; Windows AMD ADLX telemetry |
@@ -135,6 +163,12 @@ Quick reference for the version bumps inside this window, newest first:
 
 ### MiniMax H3 Director (v1)
 
+- **10-03 (0.4.75, #64):** Append & Stage allocates a fresh checkpoint ID per executed commit instead of reusing an ID from cached Director Guide outputs. Consecutive new takes and continuation rerolls keep separate immutable checkpoints, preserve the pinned parent and leave capture-off behavior unchanged. Added CPU regression coverage for reused contexts, legacy run IDs, publish/readback and existing checkpoint preservation.
+
+- **10-03 (Git fix after 0.4.74):** Legacy Continuity settings migrate once: active saved +frames become Duration (`frames / 24`), inactive sources do not activate, and capture preferences survive. Structured REF2VA ideas are inserted into `detailed_description` rather than the final music field; section parsing accepts uppercase headers and existing soundscape/music aliases. Director widget wrappers preserve the native callback receiver and arguments for mode, external prompt, Duration and FPS. Added boundary/short-source timing parity, graph provenance and real browser save/reload coverage. Append-before-spatial-upscale ordering is checked with synthetic CPU latents; real H3 generation and neural-upscaler seam quality remain unverified. No runtime dependency or version change. [Migration and maintainer checks →](h3_continuity.md#loading-older-workflows)
+
+- **10-03 (0.4.74, #58):** Continuity capture traces video-latent provenance through native Set Latent Noise Mask, Separate AV Latent and Concat AV Latent nodes. External masked audio no longer triggers the direct Guide-to-sampler wiring error; wrong Guides, audio-only dependencies and cyclic paths remain rejected. [Wiring and overlap limits →](h3_continuity.md#wiring)
+
 - **09-28 (0.4.63):** **H3 Forge subject-aware grouping:** REF2VA can group subject pictures explicitly in the Forge reference rows; default Separate leaves pictures independent. The grouping is stored with the workflow and groups are shown before generation. A Python check warns when the model explicitly splits one group across separate `<Subject N>` definitions, without claiming to judge unlabeled prose or image identity. [Forge guide →](minimax_h3_director.md#prompt-forge-optional)
 
 - **09-27 (0.4.62):** **Continuity media and seam policy:** Uploaded-source probing, 24 fps normalization, and Forge tail extraction use PyAV rather than external FFmpeg commands. Single-frame source videos and trimmed one-frame ranges are retained. The automatic prompt matches motion, camera and sound at the overlap seam but permits an explicit next action after it; Forge keeps the current next-action draft when the new idea is empty. Director resolution is reapplied on restore and serialization; saved continuity text remains unchanged by normalization. [Media migration and limits →](h3_pyav_migration.md)
@@ -177,10 +211,14 @@ Quick reference for the version bumps inside this window, newest first:
 
 ### MiniMax H3 Cache & Patch Comfy Kitchen Attention
 
+Patch Comfy Kitchen Attention was retired in **0.4.68**; the entries below describe historical releases.
+
 - **08-29:** **PDD compatibility:** the node detects the live `FinalLayer.forward` signature at patch time and passes the ComfyUI 0.34+ PDD sigma-schedule arguments, so the PDD LoRA head bank works with cache enabled. **Per-token masks:** honors `denoise_mask` / `audio_denoise_mask` exactly like Core — mixed masks run masked rows at their own strength via per-row `rows_to_mod_index` modulation; absent or uniform masks collapse to the scalar path, byte-identical to the previous behaviour. **Spectrum patch artifact:** `patches/comfyui-spectrum-minimax-h3-pdd.patch` for xmarre's ComfyUI-Spectrum-MiniMax-H3 v0.2.20, which silently degrades on the PDD signature.
 - **08-16:** both nodes added: an approximate, model-scoped whole-block-stack residual cache (relative-L1 threshold sampling, 15–90% sampling window, bounded cache hits, auto/CUDA/CPU storage) and a one-input INT8-attention model patch; both are model-clone patches and chain in either order.
 
 ### H3 Prompt Forge
+
+- **10-04 (0.4.76, #65):** Added picture-label casts, Auto/1–5 shots and saved per-shot descriptions. Typed REF2VA prompts are validated from their actual text. Review fixes preserve separate legacy subjects and partially labelled groups, retain full definitions for mixed/saved references, repair cuts at millisecond precision, accept quoted dialogue, and warn about uncertain music intent without deleting it. Shot fields survive draft reload without leaking between same-ID nodes; continuity hides the control. Regression coverage includes backend/helper tests, Chromium DOM history/visibility checks and isolated ComfyUI registration/routes/assets.
 
 - **09-26 (0.4.60):** Vision-capable GGUF models (model + mmproj projector in the same folder) are detected and paired automatically for continuity tail-image drafting; Forge lists them as "sees pictures". OpenAI-compatible servers that require an API key are supported via the new **Settings → DaSiWa → H3 Forge → OpenAI-compatible API key** setting (sent as Bearer token to that address only). Embedding models are filtered out of the Ollama picker.
 - **09-25 (0.4.58):** Fixed compatibility with newer Transformers versions that changed the GQA helper signature (#55), restoring Forge operation on recent ComfyUI builds.
@@ -226,6 +264,8 @@ Quick reference for the version bumps inside this window, newest first:
 - **07-19:** node added (IMAGE batch → video with optional AUDIO muxing and in-node preview); frame exports published to ComfyUI Assets; re-encode on queued runs; audio settings preserved in saved workflows.
 
 ### Wildcard & Preset Prompt Builder
+
+- **10-03 (0.4.74, #62):** Reload saved selections and weights after node/graph configuration, including workflow and generated-image loading. The picker reflects serialized state and retains restored entries on the next interaction, including when the library loads before or after restoration.
 
 - **08-17:** library additions: Background, Intimate Backgrounds, Weapons & Items; duplicate entries merged.
 - **07-31:** segment picker interface; picker layout restored after workflow reload.

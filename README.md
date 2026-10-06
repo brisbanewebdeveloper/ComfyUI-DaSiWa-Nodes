@@ -22,8 +22,8 @@ Use **ComfyUI → Settings → Other → DaSiWa → ...** to enable or disable e
 - ⏱️ **Reference trims:** draggable crop markers and preview range, ▶ Play crop; 2–15s per reference window and ≤15s combined visual / ≤15s combined audio, with input-path validation.
 - 📸 **RefMods:** image/video/audio files and upstream v5 bundles from `models/refmods/`; overlay selection, strength scaling, workflow-local descriptions, runtime `<RefMod N>` → native-label resolution.
 - ✍️ **Prompt editor:** one free-text field per mode; optional structure, shot/RefMod insertion and reference-label prefill; legacy prompts migrate into that field.
-- ✨ **Prompt Forge:** review/apply H3 drafts from `models/llm`, Ollama or an OpenAI-compatible server; vision models can see reference pictures. REF2VA can explicitly group multiple pictures of one subject (default: separate) and warn when a draft splits the group. [Model setup and limitations →](docs/minimax_h3_director.md#prompt-forge-optional).
-- ♾️ **Continuity (opt-in):** extend a completed 24-fps H3 video/audio take from a pinned latent checkpoint; separate next-action prompt, explicit source advancement, optional Forge draft. [Wiring and limits →](docs/h3_continuity.md).
+- ✨ **Prompt Forge:** review/apply H3 drafts from `models/llm`, Ollama or an OpenAI-compatible server. REF2VA picture labels define characters, places, styles and frame/pose/custom references; image-only labelled drafts need no writer vision, while mixed references retain the full REF2VA path. Choose Auto or 1–5 shots with optional per-shot descriptions; continuity retains vision context and inherited definitions. [Model setup and limitations →](docs/minimax_h3_director.md#prompt-forge-optional).
+- ♾️ **Continuity (opt-in):** extend a completed 24-fps H3 video/audio take from a pinned latent checkpoint; Duration controls added seconds, new-take capture is opt-in; separate next-action prompt, explicit source advancement, optional Forge draft. [Wiring and limits →](docs/h3_continuity.md).
 - 📐 **Smart resolution:** Auto/custom aspect, resolution and megapixel presets; input scaling via Torch Resize (Off/Auto/Target/Fit/Fill/Fit+pad/Divisible crop).
 - 💾 **Save/Load packs:** reference files, prompt and RefMod selections; append/overwrite with mode-limit and missing-file checks.
 - 🧩 **Native H3 routing:** Director + Guide forward to built-in H3 nodes; selected-model lazy loading and name-bound REF2VA inputs; optional prompt and width/height overwrite sockets.
@@ -31,7 +31,7 @@ Use **ComfyUI → Settings → Other → DaSiWa → ...** to enable or disable e
 - 🔗 **Sequence execution:** combine Director guides through **Sequence Segment** and **Sequence Plan** for mixed FL2VA/REF2VA runs with resume, source passthrough, AV continuity, and concatenated outputs.
 - 🤝 **Safe coexistence:** `DaSiWaMiniMaxH3Director` avoids node ID collisions; saved DaSiWa workflows using the former shared ID migrate when opened.
 - 🎞️ **Frame rate:** 0.1–240 FLOAT input (default 24) and matching output for downstream nodes; Image Inpaint outputs a still.
-- ⚡ **Optional performance nodes:** MiniMax H3 Cache and Patch Comfy Kitchen Attention patch the connected model; cache storage supports CUDA/CPU fallback. These are separate nodes, not Director modes.
+- ⚡ **Optional performance node:** MiniMax H3 Cache patches the connected model; cache storage supports CUDA/CPU fallback. It is a separate node, not a Director mode.
 - 💎 **Optional output processing:** RTX Upscaler & Refiner offers denoise/deblur/VSR upscale with frame-by-frame memory control; Watermark Overlay adds branding; Enhanced Video Combine encodes/muxes audio, previews output and optionally exports first/last PNG frames to ComfyUI Assets. Wire these downstream as needed; H3 latent upscaling is not shipped.
 
 [Full documentation, UI guide, and prompting reference →](docs/minimax_h3_director.md)
@@ -45,7 +45,7 @@ An approximate, model-scoped whole-block-stack residual cache for ComfyUI's nati
 - **MODEL PATCH:** clones only the connected MiniMax H3 `MODEL`; no global model-class monkey patch.
 - **CONTROLLED REUSE:** sampled audio/video-token relative-L1 threshold, 15–90% sampling window, and a bounded number of consecutive cache hits.
 - **STORAGE:** auto / CUDA / CPU cached-residual storage with CPU fallback if automatic storage runs out of VRAM.
-- **COMPATIBILITY:** preserves ComfyUI block replacements and transformer options; can be chained with **Patch Comfy Kitchen Attention**.
+- **COMPATIBILITY:** preserves ComfyUI block replacements, transformer options, and model-scoped optimized-attention overrides.
 - **PDD HEAD BANK:** works with ComfyUI's PDD LoRA head bank (0.34+). The node passes the PDD sigma-schedule arguments automatically, so cache and PDD coexist with no extra setup.
 - **PER-TOKEN MASKS:** honors per-token video and audio denoise masks, running masked rows at their own strength exactly like Core, so cached and region-masked generations match Core quality.
 - **QUALITY:** approximate optimization—higher cache thresholds trade fidelity for more skipped block-stack evaluations.
@@ -54,32 +54,45 @@ An approximate, model-scoped whole-block-stack residual cache for ComfyUI's nati
 
 ---
 
-### 🔥 Patch Comfy Kitchen Attention
+### 🏷️ Lable (DaSiWa)
 
-A one-input model patch that swaps the connected model's attention backend to Comfy Kitchen INT8 attention at runtime.
+Workflow-only labels for the classic canvas and Nodes 2.0. Add **Lable (DaSiWa)** from **DaSiWa / utilities**, then double-click it to edit.
 
-- **Model-scoped:** clones only the connected `MODEL` and sets its optimized-attention override; it never monkey-patches ComfyUI globally.
-- **Safe fallback:** if Comfy Kitchen INT8 attention is unavailable in your ComfyUI build, it falls back to the ComfyUI default attention and logs the decision.
-- **Chainable:** works before or after **MiniMax H3 Cache** — both are model-clone patches and compose in either order.
+- Font previews, alignment, rotation, independent text/background opacity, and sliders with editable numbers.
+- 48 color swatches, RGB picker, editable HEX values, and a screen-eyedropper icon. Native ComfyUI node colors respect label opacity.
+- Embedded PNG/JPEG/WebP images: auto-scaled background, floating beside text, or above/below text. Images travel with saved workflows.
+- Drag, resize, fit to text, and pin/click-through. No rgthree dependency, server route, or execution node.
 
-```text
-MiniMax H3 Model Loader
-          │
-          ▼
-MiniMax H3 Cache ──► Patch Comfy Kitchen Attention ──► Guider / Sampler
-```
+[Full documentation and compatibility →](docs/lable.md)
+
+---
+
+### ♾️ Seamless Loop
+
+![Seamless Loop](assets/DaSiWa-Seamless-Loop.png)
+
+One `IMAGE` batch in, one `IMAGE` batch out. A native RIFE/FILM safetensors combo selects a checkpoint from `models/frame_interpolation/`.
+
+- Automatic trim/overlap selection using PSNR/MSE, local SSIM, edges, temporal differences and exposure analysis.
+- Bidirectional native interpolation, eased overlap morphing and bounded local color correction; original middle frames remain unchanged.
+- `exact_endpoint` is off by default for continuous cyclic playback; enable it only when identical first/last pixels are required.
+- No additional dependency. Output duration can change; audio must be aligned downstream.
+- Visible seams may remain with incompatible motion or scene changes; residual temporal discontinuities are logged.
+
+[Usage, model compatibility and references →](docs/seamless_loop.md)
 
 ---
 
 ### 💎 RTX Upscaler & Refiner
 
-State-of-the-art image and video enhancement using NVIDIA RTX Video SDK. It executes up to three sequential passes (Denoise, Deblur, and Upscale) in a single node, processing frame-by-frame to keep VRAM usage predictable and low.
+NVIDIA RTX Video SDK enhancement with Denoise, Deblur and VSR/High Bitrate upscaling. Processing uses bounded frame windows and produces one standard ComfyUI `IMAGE` batch.
 
 - **Refine:** Independent Denoise and Deblur passes (both off by default).
 - **Upscale:** AI-powered VSR and High Bitrate upscaling.
 - **Smart Sizing:** Multiple resize modes including Constant Megapixel targets.
-- **Efficiency:** Frame-by-frame processing for minimal VRAM usage.
-- **Memory Control:** The output batch is allocated lazily (like the reference NVIDIA node — the kernel decides, no up-front memory pressure, no temp file). A disk-backed (mmap) fallback (`use_mmap`, off by default) is opt-in for very long video batches: when enabled it is the last tier of the VRAM -> RAM -> disk chain, taken only when available RAM is still short after automatic model unloading (`auto_unload_models`, on by default). **Warning:** enabling `use_mmap` writes a multi-giB `.mmap` temp file to your temp drive for the whole run.
+- **Efficiency:** Internal `chunking` (on, 16 frames by default) bounds processing intermediates; the final output remains a single `IMAGE` batch.
+- **Lossless output storage:** `lossless_fp16` (on by default) uses FP16 only if every output value round-trips exactly and memory headroom permits; typical VSR output remains FP32.
+- **Memory Control:** Full input and output batches still scale with video duration and may be cached by ComfyUI; internal chunking is not constant-memory streaming. The output is allocated lazily in VRAM or RAM. Optional `use_mmap` enables a disk-backed last resort (off by default); `auto_unload_models` is on by default.
 
 ![RTX_UpscalerRefiner.png](assets/RTX_UpscalerRefiner.png)
 
@@ -237,14 +250,14 @@ IMAGE ────────────────────────�
 
 ### 🖥️ System Monitor
 
-A compact telemetry bar that defaults to its own row below ComfyUI's top controls, leaving Run, panel navigation, and custom-node buttons accessible.
+A compact telemetry bar that defaults to its own row below ComfyUI's top controls; switching to Ultra compact docks a small card on the right.
 
 - **Multi-GPU Support:** Separate metrics per GPU device (NVIDIA, AMD, Intel) labeled as GPU0, GPU1, etc.
 - **Resource Metrics:** CPU, RAM, SWAP/Pagefile, DISK, GPU Utilization, GPU VRAM, and GPU Temperature.
 - **Visual Feedback:** Color-coded borders and proportional background fills (0–100%) for instant at-a-glance assessment.
-- **Lite / Full Modes:** Lite defaults to one row of meters; Full shows detailed values and live 60-second graphs.
-- **Resizable Lite Bar:** Drag its corner horizontally; meters keep their size and wrap into new rows as the bar narrows. Reset to default Lite bar from its menu.
-- **Dock or Float:** Keep the separate top row, dock left or right, or drag the dotted grip to float the monitor. Placement and width persist across reloads.
+- **Lite / Ultra compact / Full Modes:** Lite defaults to a top toolbar row; Ultra compact switches to a right-docked card with every enabled metric visible; Full shows detailed values and live 60-second graphs.
+- **Resizable Lite Bar:** Drag its corner horizontally; meters keep their size and wrap into new rows as the bar narrows. Reset to the default Lite bar from its menu.
+- **Dock or Float:** The default is a separate top row; Ultra compact switches to the right. Either mode can then be docked elsewhere or floated. Placement and Lite width persist across reloads.
 - **Viewport-Aware Menu:** The settings menu opens toward available screen space; separate background and drawing/text/lines opacity sliders are also available in ComfyUI Settings.
 - **Cross-Platform:** Works on Linux and Windows with automatic fallback detection for GPU tools.
 - **Container-safe:** In containers and sandboxes where parts of `/proc` are missing (e.g. `/proc/vmstat`), probes degrade to `n/a` instead of warning every second. Set `DASWA_SYSTEM_MONITOR=0` (also `false`/`no`/`off`/`disable`) to fully stop the backend polling thread.
@@ -257,6 +270,10 @@ A compact telemetry bar that defaults to its own row below ComfyUI's top control
 **Full mode**
 
 ![DaSiWa_System_Monitor-full.png](assets/DaSiWa_System_Monitor-full.png)
+
+**Ultra-Compact mode**
+
+![Ultra compact system monitor](assets/DaSiWa_System_Monitor-ultracompact.png)
 
 [Full documentation →](docs/system_monitor.md)
 
@@ -313,15 +330,16 @@ Bridge any string/text node through **DaSiWa Random String Picker** to randomize
 
 ---
 
-### 🧠 LLM / VLM Analyze
+### 🧠 LLM Prompt Writer & Analyze
 
 The **DaSiWa LLM / VLM nodes** let you run local transformers chat or vision-language models from inside a ComfyUI workflow. They accept native `STRING` inputs and native `IMAGE` batches from nodes such as Load Image or VHS frame loaders.
 
 - **Native ComfyUI Inputs:** Analyze connected text, still images, or video/image-sequence frame batches.
-- **Prompt Presets:** Custom system instructions, LTX-2.3/Wan2.2 video prompt enhancement, and image/video caption presets for mixed tags, tag-only, or natural language.
+- **Prompt Writer:** Simple node for Anima, Illustrious, Krea2, Wan 2.2 and LTX 2.3, with an unchanged user prefix, style, detail, creativity and optional reference pictures.
+- **Prompt Presets:** Editable model-specific guides plus shared H3 rewriting, custom instructions and existing caption/video presets; output without segment scaffolding.
 - **Memory Modes:** Keep models cached for speed, or use full cleanup to unload DaSiWa and ComfyUI managed models before/after analysis so later image/video models recover VRAM/RAM.
 - **Frame Sampling:** Limit video analysis with max frames, stride, frame strategy, resize controls, context limits, and optional KV-cache reduction.
-- **Local, GGUF, or Loopback Ollama Models:** Load already-installed Transformers folders, local GGUF through llama.cpp, or call Ollama on `127.0.0.1`. Runtime model downloads, custom remote model code, and arbitrary Ollama URLs are disabled so a workflow cannot make the ComfyUI server fetch code or send requests to an attacker-chosen service.
+- **Local and External Models:** Load already-installed Transformers folders or GGUFs, keep the legacy loopback Ollama mode, or use operator-configured OpenAI-compatible/Ollama servers. Endpoints and credentials stay outside workflow JSON; runtime downloads and custom remote model code remain disabled. The Director and LLM nodes share backend implementations without changing Director settings or workflows.
 
 [Full documentation →](docs/llm_nodes.md)
 
