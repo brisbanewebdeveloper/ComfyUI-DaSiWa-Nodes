@@ -1,4 +1,5 @@
 if __package__:
+    from server import PromptServer
     from .nodes.nodes_scaling import DaSiWa_ResolutionScaleCalculator, DaSiWa_TorchResize
     from .nodes.nodes_status_switch import DaSiWa_NodeStatusSwitch
     from .nodes.nodes_rtx_upscaler_refiner import DaSiWa_RTX_UpscalerRefiner
@@ -18,18 +19,20 @@ if __package__:
     from .nodes.nodes_minimax_h3_director_guide import MiniMaxH3DirectorGuide
     from .nodes.h3_continuity.nodes import DaSiWaH3ContinuityAppend, DaSiWaH3ContinuityPublish
     from .nodes.h3_continuity import routes as continuity_routes
-    continuity_routes.register_routes(__import__("server").PromptServer.instance)
+    continuity_routes.register_routes(PromptServer.instance)
     from .nodes.nodes_minimax_h3_cache import MiniMaxH3Cache
     from .nodes.nodes_minimax_h3_sequence import (
         MiniMaxH3SequenceExecutor,
         MiniMaxH3SequencePlan,
         MiniMaxH3SequenceSegment,
     )
+    from .nodes.nodes_minimax_h3_tiled_upscale import DaSiWaH3TiledUpscale
     from .nodes import nodes_system_monitor
+    from .nodes import about  # registers /dasiwa/version route
     from .nodes import input_images  # registers /dasiwa/input-images route
     from .nodes import h3_forge  # registers /dasiwa/h3/forge routes
     from .nodes import refmod_library
-    refmod_library.register_routes(__import__("server").PromptServer.instance)
+    refmod_library.register_routes(PromptServer.instance)
     from .nodes import lora_info  # registers /dasiwa/ltx2/lorainfo + /dasiwa/ltx2/loraimg
     from .nodes.helper_logging import log_startup_summary
 
@@ -63,6 +66,7 @@ if __package__:
         "DaSiWaMiniMaxH3SequenceSegment": MiniMaxH3SequenceSegment,
         "DaSiWaMiniMaxH3SequencePlan": MiniMaxH3SequencePlan,
         "DaSiWaMiniMaxH3SequenceExecutor": MiniMaxH3SequenceExecutor,
+        "DaSiWaH3TiledUpscale": DaSiWaH3TiledUpscale,
     }
 
     NODE_DISPLAY_NAME_MAPPINGS = {
@@ -81,7 +85,7 @@ if __package__:
         "DaSiWa_WildcardPresetPromptBuilder": "DaSiWa Wildcard & Preset Prompt Builder",
         "DaSiWa_LLMModelSelector": "DaSiWa LLM Model Selector (Advanced)",
         "DaSiWa_LLMAnalyze": "DaSiWa LLM Analyze (Advanced)",
-        "DaSiWa_LLMPromptWriter": "DaSiWa LLM Prompt Writer",
+        "DaSiWa_LLMPromptWriter": "LLM Prompt Writer",
         "DaSiWa_EnhancedVideoCombine": "DaSiWa Enhanced Video Combine",
         "DaSiWa_SeamlessLoop": "Seamless Loop",
         "DaSiWa_InpaintCropPrep": "DaSiWa Inpaint Crop Prep",
@@ -95,6 +99,7 @@ if __package__:
         "DaSiWaMiniMaxH3SequenceSegment": "DaSiWa MiniMax H3 Sequence Segment",
         "DaSiWaMiniMaxH3SequencePlan": "DaSiWa MiniMax H3 Sequence Plan",
         "DaSiWaMiniMaxH3SequenceExecutor": "DaSiWa MiniMax H3 Sequence Executor",
+        "DaSiWaH3TiledUpscale": "MiniMaxH3 Enhanced Upscale",
     }
     log_startup_summary(len(NODE_CLASS_MAPPINGS))
 else:

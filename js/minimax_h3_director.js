@@ -630,7 +630,7 @@ function install(node) {
   }
   const forgeContextKey = () => JSON.stringify([mode(), Number(node.widgets?.find(w => w.name === "duration")?.value), continuityContext(), activePrompt(),
     Number(widthWidget?.value), Number(heightWidget?.value), Number(node.widgets?.find(w => w.name === "frame_rate")?.value), ["external_width_overwrite", "external_height_overwrite"].map(name => externalCanvasInput(name)?.link ?? null),
-    state.items.map(({ id, type, value, enabled, slot, audioSlot, start, duration, trim_start, trim_end, media_mode, prompt, order, forge_role, forge_instructions, forge_keep, forge_drop, forge_subject_group, forge_label }) => ({ id, type, value, enabled, slot, audioSlot, start, duration, trim_start, trim_end, media_mode, prompt, order, forge_role, forge_instructions, forge_keep, forge_drop, forge_subject_group, forge_label })), state.refmods || [], node.properties?.dasiwaH3ForgeSubjectGroups || {}, builderState.ref]);
+    state.items.map(({ id, type, value, enabled, slot, audioSlot, start, duration, trim_start, trim_end, media_mode, prompt, order, forge_role, forge_instructions, forge_keep, forge_drop, forge_subject_group, forge_label, forge_kinds, forge_who, forge_who_axis }) => ({ id, type, value, enabled, slot, audioSlot, start, duration, trim_start, trim_end, media_mode, prompt, order, forge_role, forge_instructions, forge_keep, forge_drop, forge_subject_group, forge_label, forge_kinds, forge_who, forge_who_axis })), state.refmods || [], node.properties?.dasiwaH3ForgeSubjectGroups || {}, builderState.ref]);
   async function refreshContinuity() {
     const session = state.continuity?.session;
     if (!session || continuityLoading || nodeRemoved) return;
@@ -744,8 +744,8 @@ function install(node) {
       for (const value of [5, 22, 39, 56, 73]) overlap.append(new Option(`${value} frames`, String(value)));
       overlap.value = String(c.overlap_frames); overlap.onchange = () => { c.overlap_frames = Number(overlap.value); emit(); render(); };
       const contextLabel = document.createElement("label"); contextLabel.append(document.createTextNode("Preferred context (shrinks to fit) "), overlap); content.append(contextLabel);
-      const refs = document.createElement("input"); refs.type = "checkbox"; refs.checked = c.use_references; refs.setAttribute("aria-label", "Keep REF2VA timeline references"); refs.onchange = () => { c.use_references = refs.checked; emit(); };
-      const refLabel = document.createElement("label"); refLabel.append(refs, document.createTextNode("Keep REF2VA timeline references")); content.append(refLabel);
+      const refs = document.createElement("input"); refs.type = "checkbox"; refs.checked = c.use_references; refs.setAttribute("aria-label", "Use REF2VA references and RefMods"); refs.onchange = () => { c.use_references = refs.checked; emit(); };
+      const refLabel = document.createElement("label"); refLabel.title = "Apply the currently enabled timeline reference media and RefMods during the extension. References are taken from the Director, not restored from the checkpoint. REF2VA only; start/end images in other modes are not reused."; refLabel.append(refs, document.createTextNode("Use REF2VA references and RefMods")); content.append(refLabel);
       const session = document.createElement("input"); session.type = "text"; session.value = c.session; session.placeholder = "Session ID"; session.setAttribute("aria-label", "Session ID"); allowNativeTextEditing(session);
       session.onchange = () => { switchContinuitySession(session.value); renderAdvanced(); }; const sessionLabel = document.createElement("label"); sessionLabel.append(document.createTextNode("Session "), session); content.append(sessionLabel);
       if (selected && c.source_kind === "checkpoint") { const match = button("Match source settings", () => matchContinuitySource(selected)); match.disabled = hasExternalCanvas(); match.title = hasExternalCanvas() ? "Change the connected width/height inputs upstream." : "Restore checkpoint canvas, model mode and 24 fps"; }
@@ -1258,7 +1258,7 @@ function install(node) {
   // --- Reference-pack save/load ---
   const REFERENCE_PACK_MARKER = "dasiwa_minimax_h3_reference_pack";
   const VALID_MODES = ["T2VA", "I2VA", "FL2VA", "L2VA", "REF2VA", "Image Inpaint"];
-  const PORTABLE_ITEM_KEYS = ["type", "value", "media_mode", "audioSlot", "trim_start", "trim_end", "duration", "source_duration", "source_width", "source_height", "forge_role", "forge_instructions", "forge_keep", "forge_drop", "forge_subject_group", "forge_label"];
+  const PORTABLE_ITEM_KEYS = ["type", "value", "media_mode", "audioSlot", "trim_start", "trim_end", "duration", "source_duration", "source_width", "source_height", "forge_role", "forge_instructions", "forge_keep", "forge_drop", "forge_subject_group", "forge_label", "forge_kinds", "forge_who", "forge_who_axis"];
   const toPortableItem = item => { const out = {}; for (const key of PORTABLE_ITEM_KEYS) if (item[key] !== undefined) out[key] = item[key]; return out; };
   const countOf = (items, type) => items.filter(i => i.type === type).length;
   // Counts by which lane an item actually occupies (accounting for A-mode and
@@ -1953,6 +1953,9 @@ function install(node) {
       const item = state.items.find(i => i.id === id);
       if (!item) return false;
       for (const key of ["forge_role", "forge_instructions", "forge_keep", "forge_drop", "forge_subject_group", "forge_label"]) if (typeof patch[key] === "string") item[key] = patch[key];
+      // The picture buttons' extras: empty means the single label says it all,
+      // and is removed rather than stored, so the item reads as it always did.
+      for (const key of ["forge_kinds", "forge_who", "forge_who_axis"]) if (typeof patch[key] === "string") { if (patch[key]) item[key] = patch[key]; else delete item[key]; }
       emit(); return true;
     },
     existingDefinitions: () => isContinuing() ? node.__dasiwaH3Continuity.existingDefinitions() : { text: "", warning: "" },

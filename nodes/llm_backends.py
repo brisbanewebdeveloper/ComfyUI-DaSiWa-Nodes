@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import random
 import re
 import threading
 import time
@@ -21,6 +22,108 @@ class ForgeError(Exception):
     def __init__(self, code, message, raw=None):
         super().__init__(message)
         self.code, self.message, self.raw = code, message, raw
+
+
+# ── Context room ──────────────────────────────────────────────────────────
+# The H3 instructions alone are ~10k tokens, so pictures do not fit in the
+# default 16,384: nine square ones need ~19k before a word is written, and
+# llama.cpp then fails with a bare "llama_decode returned 1". Where the
+# context is ours to set (a local GGUF, Ollama) each picture adds its own room
+# on top of the default, so one picture costs a little and nine reach 32,768;
+# a square one really takes ~1,090 tokens, so each has room to spare. The
+# request is estimated first for an advisory warning, not a hard refusal:
+# only the selected tokenizer/backend can establish its actual token count.
+# An OpenAI-compatible server's context is its own; a context error from one
+# is translated, never retried without the pictures.
+CONTEXT_PER_PICTURE = 1820
+CONTEXT_STEP = 256
+# Include the full requested answer budget in the advisory estimate.
+REPLY_ROOM = NUM_PREDICT
+# Estimates, not a tokenizer: about 3.8 characters per token for this
+# English/markdown text, and Qwen-VL's one token per 32x32 pixels after the
+# Forge's own resize (other vision models use as many or fewer).
+CHARS_PER_TOKEN = 3.8
+_PATCH = 32
+
+
+def image_tokens(image_b64):
+    from PIL import Image
+    with Image.open(io.BytesIO(base64.b64decode(image_b64))) as im:
+        w, h = im.size
+    return -(-w // _PATCH) * -(-h // _PATCH) + 4
+
+
+def estimate_tokens(system, user, images_b64=()):
+    text = len(str(system or "")) + len(str(user or ""))
+    return int(text / CHARS_PER_TOKEN) + sum(image_tokens(b) for b in images_b64 or ())
+
+
+def context_for(num_ctx, images_b64):
+    """The context to load with: the default plus room for each picture sent."""
+    pictures = len(images_b64 or ())
+    if not pictures:
+        return int(num_ctx)
+    need = int(num_ctx) + pictures * CONTEXT_PER_PICTURE
+    return -(-need // CONTEXT_STEP) * CONTEXT_STEP
+
+
+def sets_its_context(kind, name):
+    """True where the context size is ours to choose and is not enforced by a
+    server: a local GGUF, and Ollama (which would silently cut the request)."""
+    return kind == "ollama" or (kind == "local" and str(name).lower().endswith(".gguf"))
+
+
+def check_fits(kind, name, system, user, images_b64, num_ctx):
+    """Warn about estimated overflow; never reject on a character heuristic."""
+    if not sets_its_context(kind, name):
+        return
+    need = estimate_tokens(system, user, images_b64) + REPLY_ROOM
+    if need > num_ctx:
+        log_dasiwa("H3 Forge", f"Approximate token estimate {need:,} (including reply) exceeds "
+                   f"{num_ctx:,} context; continuing because actual token usage depends on the model. "
+                   "If the backend runs out of room, shorten the text or use fewer pictures.")
+
+
+def server_context_error(body_text):
+    """A context-size refusal from llama-server, llama-swap or LM Studio, or None."""
+    text = str(body_text or "").lower()
+    if any(w in text for w in ("out of memory", "failed to allocate")):
+        return None
+    if "context" in text and any(w in text for w in ("exceed", "too long", "too many tokens")):
+        return ForgeError("too_long", "The model server refused this draft as longer than its context size. Use fewer "
+                                      "pictures, or raise the server's context (llama-server -c / --ctx-size, or the "
+                                      "model's context length in LM Studio).")
+    return None
+
+
+def local_context_error(exc, num_ctx, pictures, gguf=True):
+    """llama.cpp's own failures, said plainly: out of context, or out of memory.
+
+    Out of context reads "llama_decode returned 1" while the text is read and
+    "Failed to evaluate chunk: error code 1" while a picture is (llama-cpp-
+    python 0.3.36, measured on 0.4.78 with nine pictures at 16,384).
+
+    A transformers model has no context to set; it runs out of memory on the
+    pictures themselves (a 4B on a 32 GB V100 with nine square pictures:
+    SDPA asks for another 10 GiB), so that message names no context size."""
+    text = str(exc)
+    if not gguf:
+        if "out of memory" in text.lower():
+            return ForgeError("memory", "Not enough GPU memory for this model"
+                                        + (f" with {pictures} picture{'' if pictures == 1 else 's'}. Use fewer pictures, "
+                                           "untick 'Let the model see the pictures', or pick a GGUF or smaller model."
+                                           if pictures else ". Pick a smaller model."))
+        return None
+    if "llama_context" in text or "out of memory" in text.lower() or "failed to allocate" in text.lower():
+        return ForgeError("memory", f"Not enough GPU memory to run this model with {num_ctx:,} tokens of context"
+                                    f"{' for the pictures' if pictures else ''}. "
+                                    + ("Pictures need the larger context; draft without them (untick 'Let the model "
+                                       "see the pictures') or pick a smaller model." if pictures else "Pick a smaller model."))
+    if re.search(r"(?:llama_decode returned|Failed to evaluate chunk: error code)\s+1\b", text):
+        return ForgeError("too_long", f"The model ran out of room ({num_ctx:,} tokens) while reading the instructions"
+                                      f"{' and pictures' if pictures else ''}. "
+                                      f"{'Use fewer pictures.' if pictures else 'Shorten the idea.'}")
+    return None
 
 
 DEFAULT_OLLAMA = "http://127.0.0.1:11434"
@@ -53,8 +156,7 @@ def _workflow_url(value, default=""):
     return value
 
 
-# User-editable ComfyUI Settings are not trusted global service configuration.
-# Workflow fallback requires explicit operator opt-in and single-user mode.
+# Single-user workflows share Forge settings; multi-user uses global environment only.
 SETTING_KEYS = {
     "ollama_url": "DaSiWa.H3Forge.OllamaURL",
     "openai_url": "DaSiWa.H3Forge.OpenAIURL",
@@ -75,14 +177,11 @@ def comfy_settings():
 
 
 def workflow_server_settings():
-    """Trusted global environment, or explicitly opted-in single-user settings.
+    """Environment overrides the saved single-user Forge settings.
 
     An endpoint and its key always come from the same configuration source."""
-    saved = {}
-    if os.environ.get("DASIWA_LLM_ALLOW_SETTINGS") == "1":
-        from comfy.cli_args import args
-        if not getattr(args, "multi_user", False):
-            saved = comfy_settings()
+    from comfy.cli_args import args
+    saved = comfy_settings() if not getattr(args, "multi_user", False) else {}
     ollama_url = os.environ.get("DASIWA_LLM_OLLAMA_URL", "").strip()
     openai_url = os.environ.get("DASIWA_LLM_OPENAI_URL", "").strip()
     if openai_url:
@@ -580,7 +679,7 @@ class Local:
                         max_tokens=NUM_PREDICT, temperature=temperature, top_p=top_p, stream=True,
                         # llama-cpp-python samples with a fixed seed unless given
                         # one, so Regenerate would return the same draft every time.
-                        seed=__import__("random").randrange(2**31)):
+                        seed=random.randrange(2**31)):
                     if cancel is not None and cancel.is_set():
                         raise ForgeError("cancelled", CANCELLED)
                     parts.append(((chunk.get("choices") or [{}])[0].get("delta") or {}).get("content") or "")
@@ -608,6 +707,13 @@ class Local:
                                                   temperature, top_p, 1.0, -1, 0, True)
                 if cancel is not None and cancel.is_set():
                     raise ForgeError("cancelled", CANCELLED)
+        except ForgeError:
+            raise
+        except Exception as exc:
+            mapped = local_context_error(exc, num_ctx, len(images_b64 or ()), gguf)
+            if mapped:
+                raise mapped from None
+            raise
         finally:
             if loaded is not None:
                 try:
@@ -632,9 +738,9 @@ def run_workflow_server(config, system, user, images, max_tokens,
     kind = config["backend"]
     if kind == "openai":
         if not settings["openai_url"]:
-            raise ValueError("Set DASIWA_LLM_OPENAI_URL in the ComfyUI service environment. "
-                             "Single-user operators may opt into ComfyUI Settings > DaSiWa > LLM servers "
-                             "with DASIWA_LLM_ALLOW_SETTINGS=1; settings fallback is disabled in multi-user mode.")
+            raise ValueError("Set the OpenAI-compatible server address in "
+                             "ComfyUI Settings > DaSiWa > LLM servers, or set DASIWA_LLM_OPENAI_URL "
+                             "in the ComfyUI service environment. Multi-user mode requires the environment setting.")
         server = OpenAICompatible(settings["openai_url"], settings["openai_api_key"])
     elif kind == "ollama_server":
         server = Ollama(settings["ollama_url"])

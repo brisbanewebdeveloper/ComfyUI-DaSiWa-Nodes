@@ -239,6 +239,8 @@ def build_user_message(bundle, brief, mode, duration, detail, creativity, refere
     nothing."""
     if cast is not None:
         brief = easy_brief(brief, cast)
+    else:
+        brief = framed_brief(brief, references, mode)
     lines = [f'Brief: "{str(brief).strip()}"']
     settings = [f"Creativity: {title_case(creativity)}", f"Mode: {mode}"]
     if duration:
@@ -281,8 +283,8 @@ def build_user_message(bundle, brief, mode, duration, detail, creativity, refere
             lines += ["", (
                 f"The pictures {', '.join(attached_labels)} are attached to this message, in that order, so you can see "
                 "them after all. Use them for where everyone stands, what the place holds, and the look and light of "
-                "the style sentence. The cast above still decides who is who, and you still never describe how anyone "
-                f"looks in the other segments; that goes only in {DESCRIBE_SEGMENT}."
+                "the style sentence. The cast above still decides who is who. Record each look in "
+                f"{DESCRIBE_SEGMENT}, and in the shots keep everyone looking as those lines say."
             )]
             if wanted:
                 lines.append(
@@ -464,8 +466,28 @@ def describe_targets(cast, attached_labels=None):
     def attached(numbers):
         return visible is None or any(f"<Picture {n}>" in visible for n in numbers)
 
-    out = [(s["tag"], *_DESCRIBE[s["kind"]]) for s in cast["subjects"]
-           if s["kind"] in _DESCRIBE and attached(s["pictures"] + [p["picture"] for p in s.get("placements", [])])]
+    # Which of several people in a picture this one is, and whom to leave out.
+    # Front and back are spelt by the camera: in a piggyback the one carried
+    # sits higher in the frame, and told only "the one in front" a reader
+    # described the more prominent person behind (PromptForge, 6 Oct 2026).
+    def only(s):
+        shared = [p for p in [*s.get("placements", []), *s.get("in_frames", [])]
+                  if p.get("position") and attached([p["picture"]])]
+        notes = []
+        for p in shared:
+            others = [o["position"] for c in cast["subjects"] for o in [*c.get("placements", []), *c.get("in_frames", [])]
+                      if o["picture"] == p["picture"] and c is not s and o.get("position")]
+            not_them = " or ".join(f"the one {describe_where(o)}" for o in others)
+            notes.append(f" In <Picture {p['picture']}> it is ONLY the one {describe_where(p['position'])}"
+                         f"{', not ' + not_them if not_them else ''}; every detail must belong to that person.")
+        return "".join(notes)
+    out = [(s["tag"], what, about + (only(s) if s["kind"] == "character" else ""))
+           for s in cast["subjects"] if s["kind"] in _DESCRIBE
+           # A picture of several people with no order picked cannot say which
+           # one this is, so it does not make a target on its own.
+           and attached(s["pictures"] + [p["picture"] for p in s.get("placements", []) if p.get("position")]
+                        + [p["picture"] for p in s.get("in_frames", [])])
+           for what, about in [_DESCRIBE[s["kind"]]]]
     out += [(f"<Picture {f['picture']}>", f"the {f['which']} frame", _DESCRIBE_FRAME)
             for f in cast["frames"] if attached([f["picture"]])]
     out += [(f"<Picture {u['picture']}>", "a pose", _DESCRIBE_POSE)
@@ -480,29 +502,30 @@ def easy_vision_spec(spec, attached_labels):
     system = spec["system"]
     # Replace the blind rule itself, rather than appending an instruction that
     # contradicts it. Fail clearly if a future export changes this contract.
-    pattern = r"You have not seen the pictures,.*?Never name a medium yourself[^\n]*"
+    # "yourself" since PromptForge's 6 Oct 2026 export; both forms are accepted
+    # so an older bundle still works.
+    pattern = r"You have not seen the pictures(?: yourself)?,.*?Never name a medium yourself[^\n]*"
+    # The reference guide asks each shot to establish "subject appearance and
+    # position, environment and lighting", so a writer that sees the pictures
+    # keeps its shots consistent with Descriptions rather than leaving looks out.
     system, count = re.subn(pattern, (
         "You can see only the attached pictures listed in the message. Use visible evidence "
         "for composition, spatial relationships, lighting and the overall style sentence, "
         "including the medium when visible. Do not infer visual attributes from unattached "
-        "pictures. Keep character appearance out of the other segments: record it only in "
-        "Descriptions. If no visible source establishes a look, use the brief or say the "
-        "video keeps the look of the reference pictures."
+        "pictures. Record each target's appearance in Descriptions, and in the shots keep "
+        "everyone looking as those Descriptions say. If no visible source establishes a look, "
+        "use the brief or say the video keeps the look of the reference pictures."
     ), system, count=1, flags=re.S)
     if count != 1:
         raise ForgeError("bad_contract", "The labelled Forge system prompt's blind rule has changed.")
     system = system.replace(
-        "Nothing about\nhow they look — the pictures carry that —",
-        "Nothing about\nhow they look — visible appearance belongs only in Descriptions —"
-    )
-    system = system.replace(
         "Do not write Retention analysis. The app writes it from your shots.",
-        "Do not write Retention analysis. The app writes it from your shots and Descriptions.\n\n"
+        "Do not write Retention analysis. The app writes it from your shots.\n\n"
         "**Descriptions.** After Music, write one line for each target requested in the message: "
         "its exact tag, a colon, and one or two sentences from attached pictures only. "
         "Follow each target's role; do not invent unseen details or describe unrequested targets. "
         "Describe only what is visible, with no mood words. The app folds these lines into "
-        "Retention analysis (pose lines into Subject definitions), not an extra final field. "
+        "Subject definitions, not an extra final field. "
         "If no targets are requested, write N/A."
     )
     labels = [*spec["segments"], DESCRIBE_SEGMENT]
@@ -513,7 +536,62 @@ def easy_vision_spec(spec, attached_labels):
     return {**spec, "system": system, "segments": labels}
 
 
-_POSITIONS = {2: ("left", "right"), 3: ("left", "middle", "right")}
+# Who stands where in a picture of several characters, in the order they were
+# tapped: left to right by default, or top to bottom ("y": one on a balcony
+# above another) or front to back ("z": a piggyback, someone looking over a
+# shoulder), as the panel's order buttons say.
+_POSITIONS = {2: ("left", "right"), 3: ("left", "middle", "right"),
+              4: ("far left", "middle left", "middle right", "far right")}
+_POSITIONS_Y = {2: ("top", "bottom"), 3: ("top", "middle", "bottom"),
+                4: ("very top", "upper middle", "lower middle", "very bottom")}
+_POSITIONS_Z = {2: ("front", "back"), 3: ("front", "middle row", "back"),
+                4: ("front", "second row", "third row", "back")}
+# What a picture can be. Character, Place, Style and the frames combine
+# ("Characters 1 + 2 and the place behind them"); Pose and Custom stand alone.
+PICTURE_KINDS = ("character", "place", "style", "first-frame", "last-frame", "pose", "custom")
+
+
+def _who_axis(ref):
+    """The order the panel picked, or None for "none". The order is optional:
+    with none picked the numbers say who is in the picture, not where. No
+    `who_axis` at all is left to right, as it always was, so saved pictures
+    keep their meaning."""
+    axis = ref.get("who_axis")
+    if axis == "none":
+        return None
+    return axis if axis in ("y", "z") else "x"
+
+
+def _places(count, ref):
+    """Positions in tap order, or () when no order was picked."""
+    axis = _who_axis(ref)
+    if axis is None:
+        return ()
+    table = _POSITIONS_Y if axis == "y" else _POSITIONS_Z if axis == "z" else _POSITIONS
+    direction = "top to bottom" if axis == "y" else "front to back" if axis == "z" else "left to right"
+    return table.get(count, tuple(f"position {i + 1} of {count}, counting {direction}" for i in range(count)))
+
+
+def place_word(position):
+    """"on the left", "in the middle", "at the top", "in front", "behind"."""
+    if position.startswith("position "):
+        return f"at {position}"
+    if position == "front":
+        return "in front"
+    if position == "back":
+        return "behind"
+    if position.endswith("row"):
+        return f"in the {position}"
+    return f"{'in' if 'middle' in position else 'at' if ('top' in position or 'bottom' in position) else 'on'} the {position}"
+
+
+def describe_where(position):
+    """Where to look, for a description: front and back by the camera."""
+    if position == "front":
+        return "in front, nearest the camera"
+    if position == "back":
+        return "behind, further from the camera than the other"
+    return place_word(position)
 
 
 def _easy_role(ref):
@@ -521,45 +599,132 @@ def _easy_role(ref):
     return role if role in EASY_ROLES else "character-1"
 
 
+def picture_kinds(ref):
+    """What a picture is, as kinds in PICTURE_KINDS order: from the panel's
+    buttons (`picture_kinds`), else from its single label."""
+    given = ref.get("picture_kinds")
+    kinds = {k for k in given if k in PICTURE_KINDS} if isinstance(given, list) else set()
+    if not kinds:
+        role = _easy_role(ref)
+        kinds = {"character" if role.startswith(("character-", "group-")) else role}
+    for alone in ("pose", "custom"):
+        if alone in kinds:
+            return [alone]
+    return [k for k in PICTURE_KINDS if k in kinds]
+
+
+def picture_who(ref):
+    """Who is in a picture, in tap order: the panel's buttons (`who`), else
+    the single label's numbers ("character-2", "group-21")."""
+    role = _easy_role(ref)
+    from_label = ([int(role.rsplit("-", 1)[1])] if role.startswith("character-")
+                  else [int(d) for d in role.split("-", 1)[1]] if role.startswith("group-") else [])
+    given = ref.get("who")
+    nums = given if isinstance(given, list) and (isinstance(ref.get("picture_kinds"), list) or not from_label) else from_label
+    out = []
+    for n in nums:
+        if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 32 and n not in out:
+            out.append(n)
+    return out or from_label
+
+
+def framed_brief(brief, references, mode):
+    """I2VA, FL2VA and L2VA: "Character 1" becomes who the frame's Who's in it
+    buttons say that is - "the character in front in the first frame".
+
+    Those modes have no Subject definitions, so without this the names reach
+    the writer as bare words and it guesses which person is which. In a
+    piggyback, front to back, the one carried sits higher in the frame and was
+    taken for the one in front (PromptForge, 6 Oct 2026). Names no frame
+    places are left as written."""
+    if mode not in ("I2VA", "FL2VA", "L2VA"):
+        return brief
+    phrase = {}
+    for i, ref in enumerate(_images(references)):
+        given = ref.get("who") if isinstance(ref.get("who"), list) else []
+        who = []
+        for n in given:
+            if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 32 and n not in who:
+                who.append(n)
+        which = "last" if mode == "L2VA" or (mode == "FL2VA" and i == 1) else "first"
+        places = _places(len(who), ref) if len(who) > 1 else ()
+        for j, n in enumerate(who):
+            where = f"{place_word(places[j])} " if j < len(places) else ""
+            phrase.setdefault(n, f"the character {where}in the {which} frame")
+    if not phrase:
+        return brief
+    return re.sub(r"\b(?:character|char)\s*#?\s*(\d+)\b",
+                  lambda m: phrase.get(int(m.group(1)), m.group(0)), str(brief), flags=re.I)
+
+
 def easy_cast(references):
     """Subjects numbered characters first, then the place, then the style.
 
-    Returns {"subjects": [{tag, kind, name, number, pictures, placements, refs}],
-    "frames": [{picture, which, ref}], "uses": [{picture, which, ref}]};
+    Returns {"subjects": [{tag, kind, name, number, pictures, placements, in_frames, refs}],
+    "frames": [{picture, which, ref, who}], "uses": [{picture, which, ref}]};
     picture numbers count images only. A character's `pictures` are its own;
-    `placements` are group pictures it shares, as [{picture, position}].
+    `placements` are pictures it shares with other characters, as
+    [{picture, position}]; `in_frames` are first or last frames it stands in.
     `uses` are Pose and Custom pictures: no subject, only what they lend.
     A picture with no label at all (a saved reference) keeps its own
     reference line.
+
+    A picture can be several kinds at once (`picture_kinds`): Characters 1 + 2
+    and the place behind them, a character who is also the first frame. Its
+    typed notes belong to its first kind; the others take the picture whole.
     """
-    chars, place, style, frames, uses = {}, {"pictures": [], "refs": []}, {"pictures": [], "refs": []}, [], []
+    chars, frames, uses = {}, [], []
+    # `ref_pictures[i]` is the picture `refs[i]` came from, so a typed note can
+    # say which picture it is about.
+    place = {"pictures": [], "refs": [], "ref_pictures": []}
+    style = {"pictures": [], "refs": [], "ref_pictures": []}
 
     def char(num):
-        return chars.setdefault(num, {"pictures": [], "placements": [], "refs": []})
+        return chars.setdefault(num, {"pictures": [], "placements": [], "in_frames": [], "refs": [], "ref_pictures": []})
 
     for n, ref in enumerate(_images(references), 1):
-        if not ref.get("easy_role"):
+        if not ref.get("easy_role") and not isinstance(ref.get("picture_kinds"), list):
             continue
-        role = _easy_role(ref)
-        if role in ("pose", "custom"):
-            uses.append({"picture": n, "which": role, "ref": ref})
+        kinds, tapped = picture_kinds(ref), picture_who(ref)
+        if kinds[0] in ("pose", "custom"):
+            uses.append({"picture": n, "which": kinds[0], "ref": ref})
             continue
-        if role.startswith("group-"):
-            nums = [int(d) for d in role.split("-", 1)[1]]
-            for num, position in zip(nums, _POSITIONS[len(nums)]):
-                char(num)["placements"].append({"picture": n, "position": position})
-                char(num)["refs"].append(ref)
-            continue
-        if role.startswith("character-"):
-            entry = char(int(role.rsplit("-", 1)[1]))
-        elif role in ("place", "style"):
-            entry = place if role == "place" else style
-        else:
-            frames.append({"picture": n, "which": "first" if role == "first-frame" else "last", "ref": ref})
-            continue
-        entry["pictures"].append(n)
-        entry["refs"].append(ref)
-    subjects = [{"kind": "character", "name": f"Character {num}", "number": num, **chars[num]} for num in sorted(chars)]
+        plain = {**ref, "instructions": "", "keep": "", "drop": ""}
+
+        def own(kind):
+            return ref if kinds[0] == kind else plain
+        if "character" in kinds:
+            if len(tapped) == 1:
+                entry = char(tapped[0])
+                entry["pictures"].append(n)
+                entry["refs"].append(ref)
+                entry["ref_pictures"].append(n)
+            else:
+                # Everyone tapped is in the cast, placed or not: with no order
+                # picked there are no positions, and nobody may drop out.
+                places = _places(len(tapped), ref)
+                for i, num in enumerate(tapped):
+                    char(num)["placements"].append({"picture": n, **({"position": places[i]} if i < len(places) else {})})
+                    char(num)["refs"].append(ref)
+                    char(num)["ref_pictures"].append(n)
+        for kind, entry in (("place", place), ("style", style)):
+            if kind in kinds:
+                entry["pictures"].append(n)
+                entry["refs"].append(own(kind))
+                entry["ref_pictures"].append(n)
+        for which in ("first", "last"):
+            if f"{which}-frame" in kinds:
+                # A character picture that is also a frame already names its
+                # people as that picture; they are not placed in it twice.
+                frames.append({"picture": n, "which": which, "ref": own(f"{which}-frame"),
+                               "who": [] if "character" in kinds else tapped})
+    # Who stands in a first or last frame, from its Who's in it buttons.
+    for f in frames:
+        places = _places(len(f["who"]), f["ref"]) if len(f["who"]) > 1 else ()
+        for i, num in enumerate(f["who"]):
+            char(num)["in_frames"].append({"picture": f["picture"], "which": f["which"],
+                                           **({"position": places[i]} if i < len(places) else {})})
+    subjects =[{"kind": "character", "name": f"Character {num}", "number": num, **chars[num]} for num in sorted(chars)]
     if place["pictures"]:
         subjects.append({"kind": "place", "name": "the place", **place})
     if style["pictures"]:
@@ -578,11 +743,15 @@ def _picture_list(pictures):
 
 
 def _shown_in(s):
-    """Where a subject is shown: "in <Picture 1>, and on the left in <Picture 3>"."""
+    """Where a subject is shown: "in <Picture 1>, and on the left in <Picture 3>
+    and in front in the first frame <Picture 4>"."""
     own = f"in {_picture_list(s['pictures'])}" if s["pictures"] else ""
-    shared = _join_and([f"{'in' if p['position'] == 'middle' else 'on'} the {p['position']} in <Picture {p['picture']}>"
+    shared = _join_and([f"{place_word(p['position']) + ' in' if p.get('position') else 'in'} <Picture {p['picture']}>"
                         for p in s.get("placements", [])])
-    return f"{own}, and {shared}" if own and shared else own or shared
+    framed = _join_and([f"{place_word(f['position']) + ' in' if f.get('position') else 'in'} the {f['which']} frame <Picture {f['picture']}>"
+                        for f in s.get("in_frames", [])])
+    rest = _join_and([x for x in (shared, framed) if x])
+    return f"{own}, and {rest}" if own and rest else own or rest
 
 
 def easy_brief(brief, cast):
@@ -628,7 +797,8 @@ def easy_lines(cast, sees_pictures=False):
     if sees_pictures:
         lines[-1] = ("Cast (fixed). The person labelled every picture, and Subject definitions are already written from those labels. "
                      "Use exactly these subjects: add none, merge none, split none. "
-                     "Describe visible reference appearance only in Descriptions; use attached sources only.")
+                     "Record visible reference appearance in Descriptions and keep the shots consistent with it; "
+                     "use attached sources only.")
     for s in cast["subjects"]:
         tail = _tail(s["refs"])
         pics = _picture_list(s["pictures"])
@@ -700,23 +870,111 @@ _MEDIUM = re.compile(r"\b(live[- ]action|photo-?real\w*|realistic|anime|cartoon|
                      r"watercolou?r|oil painting|claymation|stop[- ]motion|cel[- ]shad\w*|film grain|cinematic)\b", re.I)
 
 
+_OPENER = re.compile(r"^\s*keeps the look of the reference pictures\s*[,.;:—–-]?\s*", re.I)
+
+
 def keep_reference_look(description, brief):
-    """The style line names no medium the idea did not: it says the pictures' look."""
+    """The style line names no medium the idea did not: it says the pictures' look.
+
+    Only the clauses that guess go: "Cinematic 2D animation, soft twilight
+    lighting" keeps the light. Replacing the whole sentence lost the lighting
+    a 27B had written along with its guess (PromptForge, 6 Oct 2026).
+    """
     text = str(description or "")
     head, sep, rest = text.partition("[Shot")
-    found = {m.lower() for m in _MEDIUM.findall(head)}
     asked = {m.lower() for m in _MEDIUM.findall(str(brief or ""))}
-    if not sep or not head.strip() or not (found - asked):
+
+    def guesses(part):
+        return any(m.lower() not in asked for m in _MEDIUM.findall(part))
+    if not sep or not head.strip() or not guesses(head):
         return text
-    return "Keeps the look of the reference pictures.\n\n" + sep + rest
+    kept = [p.strip().rstrip(". ") for p in re.split(r"[,;]", _OPENER.sub("", head))]
+    kept = ", ".join(p for p in kept if p and not guesses(p))
+    return f"Keeps the look of the reference pictures{', ' + kept if kept else ''}.\n\n" + sep + rest
+
+
+def _typed_notes(pairs):
+    """What the person typed on these pictures, as one clause: "from <Picture 2>,
+    keep: a braided bun; from <Picture 3>, leave out: the hat". Instructions
+    ("What should this reference contribute?") count as keep."""
+    def clean(value):
+        return re.sub(r"[.;,\s]+$", "", str(value or "").strip())
+    parts = []
+    for picture, ref in pairs:
+        for key, word in (("instructions", "keep"), ("keep", "keep"), ("drop", "leave out")):
+            value = clean(ref.get(key))
+            part = f"from <Picture {picture}>, {word}: {value}"
+            if value and part not in parts:
+                parts.append(part)
+    return "; ".join(parts)
+
+
+_KEEP_LINE = re.compile(r"^\s*(?:[-*•]\s*)?keeps?\s+(<(?:Subject|Picture) \d+>)\s*[:—–-]\s*(.+)$", re.I | re.M)
+
+
+def keep_lines(body):
+    """The writer's Keep lines, by tag: "Keep <Subject 1>: the haircut from
+    <Picture 2>". Its reading of a typed note, which is often an instruction
+    ("reference for her haircut") rather than the thing kept."""
+    out = {}
+    for m in _KEEP_LINE.finditer(str(body or "")):
+        phrase = re.sub(r"^keep(?:s|ing)?\s*:?\s*", "", m.group(2).strip(), flags=re.I)
+        phrase = re.sub(r"[.;,\s]+$", "", phrase)
+        if phrase and len(phrase) <= 500:
+            out[m.group(1)] = phrase
+    return out
+
+
+def _cap(text):
+    return text[:1].upper() + text[1:] if text else text
+
+
+def fix_picture_citations(cast, segments, written=("Subject definitions", "Retention analysis")):
+    """<Picture N> in what the model wrote is for a frame (or a Pose/Custom
+    picture, which has no subject) only: the guide gives everything else a
+    <Subject N>. A 9B wrote "The shot begins from <Picture 3>" for the place
+    picture, which tells H3 to open on it (PromptForge, 6 Oct 2026). The
+    subject a picture belongs to replaces it; a picture of several subjects is
+    not guessed. Returns the warnings."""
+    standalone = {f["picture"] for f in cast["frames"]} | {u["picture"] for u in cast["uses"]}
+    owners = {}
+    for s in cast["subjects"]:
+        for n in dict.fromkeys([*s["pictures"], *(p["picture"] for p in s.get("placements", []))]):
+            owners.setdefault(n, []).append(s["tag"])
+    swapped, shared = {}, []
+
+    def fix(m):
+        n = int(m.group(1))
+        tags = owners.get(n)
+        if n in standalone or not tags:
+            return m.group(0)
+        if len(tags) > 1:
+            if n not in shared:
+                shared.append(n)
+            return m.group(0)
+        swapped[n] = tags[0]
+        return tags[0]
+    for label in list(segments):
+        if label not in written and isinstance(segments[label], str):
+            parts = re.split(r"(<d>.*?</d>)", segments[label], flags=re.S)
+            segments[label] = "".join(part if i % 2 else re.sub(r"<Picture (\d+)>", fix, part)
+                                      for i, part in enumerate(parts))
+    return ([f"<Picture {n}> is not a first or last frame, but the draft cited it like one; it now says {tag}, the subject it shows."
+             for n, tag in swapped.items()]
+            + [f"<Picture {n}> is not a first or last frame, but the draft cites it. It shows more than one subject, so it was left as written; check that line."
+               for n in shared])
 
 
 def easy_segments(cast, segments, description_targets=None):
     """Subject definitions and Retention analysis written in code, into the
-    parsed segments. Returns the warnings (a character no shot names)."""
-    acting = _acting(segments.get("Subject definitions"))
+    parsed segments, in the reference guide's shape: the definition says what
+    the subject looks like (from Descriptions, when the writer saw the
+    pictures), Retention says what is kept. A typed note on a picture makes its
+    subject partially_preserved, in the writer's reading of the note when it
+    gave one (a Keep line). Returns the warnings."""
+    keeps = keep_lines(segments.get("Subject definitions"))
     # Written only when the writer saw the pictures: one or two sentences per
-    # labelled picture, added to its retention line (a pose's to its definition).
+    # labelled picture, folded into its Subject definition.
     description_body = segments.pop(DESCRIBE_SEGMENT, "")
     descriptions = {tag: _sentence(line) for tag, line in _acting(description_body, _DESCRIBE_LABEL).items()
                     if not re.fullmatch(r"N/A[.!]?", line.strip(), re.I)}
@@ -733,6 +991,22 @@ def easy_segments(cast, segments, description_targets=None):
 
     def described(tag):
         return f" As the pictures show: {descriptions[tag]}" if descriptions.get(tag) else ""
+
+    def note_for(tag, pairs):
+        # The writer's reading of a typed note, when it gave one; the note as
+        # typed otherwise. Only where something was typed: the writer never
+        # gets to make a subject partial on its own.
+        typed = _typed_notes(pairs)
+        return keeps.get(tag, typed) if typed else ""
+
+    def define(head, tag, notes, fallback):
+        look = descriptions.get(tag, "")
+        return " ".join(x for x in (f"{head}{'.' if look or notes else fallback}", look, notes and f"{_cap(notes)}.") if x)
+
+    def kept(notes, stock):
+        return f"partially_preserved — {notes}." if notes else f"fully_preserved — {stock}"
+
+    citation_warnings = fix_picture_citations(cast, segments)
     shots = _shots(_bare(segments.get("Detailed description"), ["Detailed description", "integrated_multimodal_description"]))
     every = sorted(shots)
     last = every[-1] if every else None
@@ -740,38 +1014,39 @@ def easy_segments(cast, segments, description_targets=None):
     for s in cast["subjects"]:
         pics = _picture_list(s["pictures"])
         cited = [n for n in every if s["tag"] in shots[n]]
+        notes = note_for(s["tag"], list(zip(s.get("ref_pictures", []), s["refs"])))
         if s["kind"] == "character":
-            act = _sentence(acting.get(s["tag"]))
-            definitions.append(f"{s['tag']} is the character {_shown_in(s)}; keep their appearance exactly as the pictures show."
-                               + (f" In this scene: {act}" if act else ""))
+            definitions.append(define(f"{s['tag']} is the character {_shown_in(s)}", s["tag"], notes,
+                                      "; keep their appearance exactly as the pictures show."))
             if every and not cited:
                 warnings.append(f"{s['name']} ({s['tag']}) is never named in a shot. Check detailed_description, or say in the idea what {s['name']} does.")
             where = _span(cited) or (_span(every) if every else "every shot")
-            retention.append(f"{s['tag']} (appears in {where}): fully_preserved — hold the same face, hair, build and outfit as its Subject definition in every shot."
-                             + described(s["tag"]))
+            retention.append(f"{s['tag']} (appears in {where}): " + kept(notes, "their face, hair, build and outfit are retained in every shot."))
         elif s["kind"] == "place":
-            definitions.append(f"{s['tag']} is the place in {pics}, where the video happens; keep it as the picture shows.")
-            retention.append(f"{s['tag']} (appears in {_span(every) if every else 'every shot'}): fully_preserved — hold the same layout, landmarks, light and time of day."
-                             + described(s["tag"]))
+            definitions.append(define(f"{s['tag']} is the place in {pics}, where the video happens", s["tag"], notes,
+                                      "; keep it as the picture shows."))
+            retention.append(f"{s['tag']} (appears in {_span(every) if every else 'every shot'}): "
+                             + kept(notes, "its layout, landmarks, light and time of day are retained."))
         else:
-            definitions.append(f"{s['tag']} is the rendering style of {pics}, applied to the whole video and not its content.")
-            retention.append(f"{s['tag']} (applies to every shot): fully_preserved — hold the same rendering throughout." + described(s["tag"]))
+            definitions.append(define(f"{s['tag']} is the rendering style of {pics}, applied to the whole video and not its content",
+                                      s["tag"], notes, "."))
+            retention.append(f"{s['tag']} (applies to every shot): " + kept(notes, "its rendering is retained throughout."))
     for f in cast["frames"]:
         shot = "[Shot 1]" if f["which"] == "first" else (f"[Shot {last}]" if last else "the final shot")
         tag = f"<Picture {f['picture']}>"
-        definitions.append(f"{tag} is the {f['which']} frame of {shot}.")
-        retention.append(f"{tag} ({shot} {f['which']} frame): fully_preserved — the "
-                         f"{'opening' if f['which'] == 'first' else 'closing'} composition, lighting and subject positions." + described(tag))
+        notes = note_for(tag, [(f["picture"], f["ref"])])
+        definitions.append(define(f"{tag} is the {f['which']} frame of {shot}", tag, notes, "."))
+        retention.append(f"{tag} ({shot} {f['which']} frame): " + kept(
+            notes, f"the {'opening' if f['which'] == 'first' else 'closing'} composition, lighting and subject positions are retained."))
     for u in cast["uses"]:
-        said = _sentence(str(u["ref"].get("instructions") or "").strip())
-        said = said[:1].upper() + said[1:]
+        said = _cap(_sentence(str(u["ref"].get("instructions") or "").strip()))
         definitions.append((f"<Picture {u['picture']}> gives the pose only: stance, limb position and gesture, "
                             "not identity, clothing or background." + (f" {said}" if said else "")
                             + described(f"<Picture {u['picture']}>"))
                            if u["which"] == "pose" else f"<Picture {u['picture']}>: {said}")
     segments["Subject definitions"] = "\n\n".join(definitions)
     segments["Retention analysis"] = "\n".join(retention)
-    return warnings
+    return warnings + citation_warnings
 
 
 def music_request_warning(bundle, brief, segments):
@@ -889,9 +1164,6 @@ def shot_count_warning(shots, segments):
 
 # ── Simple prompt mode: a port of PromptForge's server/h3-simple.mjs ──────
 
-_TIMESTAMP = re.compile(r"\b(\d{1,2}):(\d{2})(?:\.(\d+))?\b")
-
-
 def check_prompt(fields, mode, duration, prompt_text, limit):
     """Mechanical checks on a finished prompt. Warnings, never repairs."""
     warnings = []
@@ -901,11 +1173,10 @@ def check_prompt(fields, mode, duration, prompt_text, limit):
     except (TypeError, ValueError):
         clip = None
     if clip:
-        stamps = [int(m) * 60 + int(s) + float(f"0.{frac}" if frac else 0)
-                  for m, s, frac in _TIMESTAMP.findall(description)]
-        if stamps and max(stamps) >= clip:
-            warnings.append(f"Shots run to {max(stamps):g}s but the clip is {clip:g}s. Regenerate, or fix the timestamps.")
+        # Only shot headers define cut times; ratios and visible clocks are prose.
         cuts = [int(m.group(2)) * 60 + float(m.group(3)) for m in _CUT.finditer(description)]
+        if cuts and max(cuts) >= clip:
+            warnings.append(f"Shots run to {max(cuts):g}s but the clip is {clip:g}s. Regenerate, or fix the timestamps.")
         if any(b <= a for a, b in zip([0.0, *cuts], cuts)):
             warnings.append("Cut timestamps must increase strictly. Edit the description before applying.")
     if len(prompt_text) > limit:

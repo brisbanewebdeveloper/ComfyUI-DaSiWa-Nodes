@@ -2,9 +2,33 @@
 
 Collection-wide news and change history for the DaSiWa Custom Nodes — one place to see what changed across every node. Per-node deep dives (UI guides, wiring, options) stay in their own docs, linked from the README.
 
-This changelog covers **2026-07-05 → 2026-10-05**. Older history lives in the git log. Entries within each section are listed **newest first**.
+This changelog covers **2026-07-05 → 2026-10-09**. Older history lives in the git log. Entries within each section are listed **newest first**.
 
 ## News
+
+- **H3 local-tile refinement and video RefMod fixes (10-09, 0.5.8):** Enhanced Upscale uses native tile-local H3 coordinates and prefers the Talon V2 automatic layout under a 2.1 MP tile cap. If the preferred geometry cannot fit the estimate, smaller spatial tiles remain available. Existing sockets, Director/CFGGuider integration, protected Continuity prefix and original audio are retained; pending Continuity guides are reserved in planning. Video RefMods use native 2 fps Qwen sampling with matching timestamps while retaining the full DiT reference latent. No new controls. [Wiring and limits →](minimax_h3_tiled_upscale.md)
+
+- **Automatic LLM backend settings (10-09, 0.5.7):** Prompt Writer and Advanced LLM nodes automatically use the saved DaSiWa LLM server settings in single-user mode, without a launcher opt-in. Local GGUF/Hugging Face models, Ollama models and OpenAI-compatible server models remain available together. Nested local discovery now lists all sibling model folders and GGUFs. Environment endpoints retain priority and endpoint/key pairing; multi-user workflows use environment configuration. [LLM guide →](llm_nodes.md)
+
+- **H3 Forge reference roles (0.5.4):** Integrates PR #70 and #71 with combined picture roles, ordered character selection, frame-only character vision descriptions and updated REF2VA definitions/retention. Preserves Director canvas and shot policy, literal dialogue, legacy labels and draft persistence; fixes button preview invalidation and generation locks.
+
+- **H3 target-grid planning (10-07, 0.5.3):** Replaces dimension halving with a joint 32px tile/native temporal-window search. Chooses the fewest model forwards, then least repeated video work including actual edge/temporal overlaps; keeps the 512px floor and independent switches. Cropped keyframes are budgeted per tile, with full-target buffers and chunk-anchor reserve. Reports estimated calls and work; not a measured GPU runtime or VRAM guarantee.
+
+- **H3 upscale planning and independent switches (0.5.2):** Adds default-on `spatial_tiling` for diffusion and `temporal_chunking` for learned upscale/refinement, independently selectable. Disabled paths stay disabled; insufficient estimated refinement budgets fail early. Dynamic/offloaded weights are budgeted as reclaimable residency plus a streaming reserve instead of requiring the full checkpoint in VRAM. Includes 512px minimum tiles, audio/target-grid conditioning and full-window buffer accounting. Existing workflows retain both enabled.
+
+- **Prompt Writer rename (10-06, 0.5.1):** The LLM Prompt Writer node is now displayed as **LLM Prompt Writer** without the DaSiWa prefix. The saved node ID `DaSiWa_LLMPromptWriter` and all interfaces are unchanged, so existing workflows keep loading.
+
+- **MiniMaxH3 Enhanced Upscale release (10-06, 0.5.0):** Publishes the single-node learned latent upscale/interpolation and internally scheduled per-step tiled refinement. Includes hardware-aware precision selection, factor-only sizing, original audio preservation, optional Director endpoint re-encoding, cumulative-timeline Continuity integration and default-off soft refine mask with adjustable strength. Consistent MiniMaxH3 display names preserve legacy node IDs. README diagrams, checkpoint/imported-video hints, CLI plan reporting and upstream credits are included. Native CPU sampling and tensor contracts are tested; pretrained visual seam quality is not guaranteed. [Usage and limits →](minimax_h3_tiled_upscale.md)
+
+- **Continuity soft refine (0.4.84):** Optional default-off smoothstep video mask with 0–1 strength ramps refinement over the existing Continuity source-tail overlap. Global indexing preserves the mask across temporal windows; old prefix/audio stay protected. No RGB color matching or guaranteed flicker correction.
+
+- **MiniMaxH3 naming and workflow guide (0.4.83):** Consistent MiniMaxH3 display names for Director, Guide, Cache, Enhanced Upscale and Continuity companions, preserving all saved/API node IDs and interfaces. README adds Mermaid views for standalone upscale, Director integration, Continuity assembly and checkpoint/imported-video source choices, with resolution and usage hints.
+
+- **H3 Enhanced Upscale (0.4.82):** Renamed the visible node without changing its saved-workflow ID. Optional Continuity context aligns native AV tail conditioning with Append & Stage’s cumulative timeline. The entire clip is upscaled; diffusion refinement is limited to the source-tail overlap and continuation, leaving earlier scenes out of the continuation prompt. Audio, duration and source-resolution checkpoint ownership are preserved.
+
+- **H3 Upscale controls (0.4.81):** Factor-only sizing replaces exact width/height overrides. Learned-upscaler precision can be selected as auto, BF16, FP16 or FP32; auto follows the ComfyUI device/backend policy, and the plan reports the actual dtype. Removed the external sigma input so the node always owns its refine schedule, defaulting to CFG 1, 1 step and denoise 0.2.
+
+- **H3 Tiled Upscale (0.4.80):** One standalone node combines H3 learned latent upscale/interpolation with model-scoped per-step spatial diffusion and phase-aligned temporal windows. Conservative planning derives tile/chunk geometry from latent, target canvas, conditioning and device memory. Optional Director endpoint images + video VAE are re-encoded at target size; input audio is returned unchanged. No bbaudio runtime dependency, extra parameter nodes or workflow rewrites. Full-model visual quality remains subject to comparison renders. [Wiring and limits →](minimax_h3_tiled_upscale.md)
 
 - **Prompt Writer and opt-in Forge vision (10-05, 0.4.78):** Integrates PR #67 and #68 with editable model prompting guides, the simple LLM Prompt Writer and optional labelled REF2VA vision. Workflow Settings fallback requires operator opt-in and is disabled in multi-user mode; endpoint/key sources stay paired. Server model discovery is cached and off-thread. Numeric prompt weights and user prefixes are preserved. Forge vision uses a consistent output contract, warns on incomplete descriptions, and invalidates drafts when toggled; mixed references retain the normal path. Existing node IDs and old blind drafts remain compatible. [LLM guide →](llm_nodes.md)
 
@@ -104,6 +128,13 @@ Quick reference for the version bumps inside this window, newest first:
 
 | Version | Date | Headline |
 |---|---|---|
+| 0.5.8 | 10-09 | H3 tile-local refinement, automatic tile layout and Continuity planning reserve; video RefMod Qwen sampling and timestamps |
+| 0.5.7 | 10-09 | Automatic saved LLM server settings; combined local/remote choices and complete nested local discovery |
+| 0.5.3 | 10-07 | Joint target-grid tile/chunk selection, edge-overlap cost and per-tile keyframe budget |
+| 0.5.2 | 10-06 | H3 independent spatial/temporal switches, dynamic-memory budget and minimum tile floor |
+| 0.5.1 | 10-06 | LLM Prompt Writer display-name rename; saved node IDs unchanged |
+| 0.5.0 | 10-06 | MiniMaxH3 Enhanced Upscale: learned/interpolation upscale, tiled refinement, Director/Continuity integration, opt-in soft mask, CLI plan and usage diagrams |
+| 0.4.83 | 10-06 | Consistent MiniMaxH3 display names; README upscale, Director and checkpoint/video Continuity diagrams and usage hints |
 | 0.4.76 | 10-04 | H3 Forge picture labels, per-shot descriptions and typed REF2VA validation; reviewed compatibility and prompt-repair fixes (#65) |
 | 0.4.75 | 10-03 | Fix H3 Continuity checkpoint collisions on consecutive runs with cached Guide outputs (#64) |
 | 0.4.74 | 10-03 | Restore wildcard picker selections after workflow/image loading (#62); allow native audio-lock latent paths with H3 Continuity capture (#58) |
@@ -162,6 +193,8 @@ Quick reference for the version bumps inside this window, newest first:
 ## Changelog
 
 ### MiniMax H3 Director (v1)
+
+- **10-09 (0.5.8):** Video RefMods are presented to Qwen at the native 2 fps rate with matching half-second timestamps; the full video latent remains available to DiT. Image RefMods keep their existing presentation.
 
 - **10-03 (0.4.75, #64):** Append & Stage allocates a fresh checkpoint ID per executed commit instead of reusing an ID from cached Director Guide outputs. Consecutive new takes and continuation rerolls keep separate immutable checkpoints, preserve the pinned parent and leave capture-off behavior unchanged. Added CPU regression coverage for reused contexts, legacy run IDs, publish/readback and existing checkpoint preservation.
 
@@ -272,6 +305,8 @@ Patch Comfy Kitchen Attention was retired in **0.4.68**; the entries below descr
 - **07-30:** node added: dual Booru / Natural-Language wildcard library, weighted bounded prompts, reproducible rerolls.
 
 ### LLM / VLM Analyze
+
+- **10-09 (0.5.7):** Prompt Writer and Advanced nodes share saved single-user DaSiWa LLM server settings automatically; `DASIWA_LLM_ALLOW_SETTINGS` is no longer required. Local and configured server models remain listed together, including all sibling model folders and GGUFs below a common local directory. Environment priority, credential-source pairing and multi-user isolation are preserved.
 
 - **09-15: Registry security remediation (0.4.38–0.4.39):** removed workflow-controlled Hugging Face repository downloads, Hugging Face token reads, and `trust_remote_code`; local model folders must be installed before a workflow runs. Ollama requests are fixed to `http://127.0.0.1:11434/api/chat`; the former arbitrary URL input is removed. Enhanced Video Combine preview accepts only a real file under ComfyUI's output directory, rather than selecting a root from a request parameter. `tools/audit_comfy_registry_status.py` redacts Registry status payloads and verifies the exact post-publication version becomes active.
 - **07-30:** LLM cache and GGUF backends added (local GGUF via llama.cpp alongside Ollama and Hugging Face download).

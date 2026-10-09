@@ -22,7 +22,9 @@ import json
 import math
 import os
 import re
+import subprocess
 import threading
+import time
 from functools import wraps
 from urllib import error as urlerror
 from urllib import parse as urlparse
@@ -97,14 +99,14 @@ from .h3_prompting import (
     _stamp,
     repair_cut_times,
     shot_count_warning,
-    _TIMESTAMP,
     check_prompt,
     _snapped_seconds_text,
     _last_shot,
     _alignment_line,
     simple_prompt,
 )
-from .llm_backends import IMAGE_MAX_EDGE, NUM_PREDICT, refresh_server_model_choices
+from .llm_backends import (IMAGE_MAX_EDGE, NUM_PREDICT, refresh_server_model_choices,
+                           check_fits, context_for, server_context_error, sets_its_context)
 
 
 _REQUEST_LOCK = threading.RLock()
@@ -293,24 +295,34 @@ def _generate(body, input_directory, release_memory, stop):
             user += ("\n\nApproved existing definitions: preserve explicit Subject IDs and allocate new IDs "
                      "after existing ones; verify current media citations:\n" + existing_definitions)
         contract = easy_vision_spec(spec, attached_labels) if easy else spec
-        return backend.chat(name, contract["system"], user, with_images, sampling, num_ctx, timeout, stop)
+        # Only where the context is ours to set; a server keeps its own.
+        ctx = context_for(num_ctx, with_images) if sets_its_context(kind, name) else num_ctx
+        check_fits(kind, name, contract["system"], user, with_images, ctx)
+        if ctx != num_ctx:
+            log_dasiwa("H3 Forge", f"{len(with_images)} picture(s): asking for {ctx:,} tokens of context")
+        return backend.chat(name, contract["system"], user, with_images, sampling, ctx, timeout, stop)
 
     if kind != "local":
         _FORGE_LOADED.add((backend, name))
-    started = __import__("time").time()
+    started = time.time()
     try:
         try:
             raw, stats = run(images)
         except urlerror.HTTPError as exc:
             if _key_refused(exc):
                 raise ForgeError("backend", KEY_REFUSED.format(where=backend.base, code=exc.code))
+            detail_text = exc.read().decode(errors="replace")
+            # Too long is not "cannot see": retrying without the pictures would
+            # quietly hand back a blind draft.
+            if server_context_error(detail_text):
+                raise server_context_error(detail_text)
             # An OpenAI-compatible server that cannot take images says so with
             # a 4xx; try once more with words only rather than failing.
             if images and sees is None and 400 <= exc.code < 500:
                 images, sees = [], False
                 raw, stats = run([])
             else:
-                raise ForgeError("backend", f"{kind} returned {exc.code}: {exc.read().decode(errors='replace')[:400]}")
+                raise ForgeError("backend", f"{kind} returned {exc.code}: {detail_text[:400]}")
     except ForgeError:
         raise
     except (urlerror.URLError, TimeoutError, OSError) as exc:
@@ -322,7 +334,7 @@ def _generate(body, input_directory, release_memory, stop):
         if unloaded:
             _FORGE_LOADED.discard((backend, name))
 
-    stats["seconds"] = round(__import__("time").time() - started, 1)
+    stats["seconds"] = round(time.time() - started, 1)
     # Parse the required base first. Optional vision enrichment warns rather
     # than discarding an otherwise usable legacy/model response.
     segments = parse_segments(raw, spec["segments"])
@@ -493,7 +505,7 @@ def generate_continuity_draft(metadata, idea, directory, model, settings,
         from .h3_continuity.media import ensure_tail_thumbnails
         try:
             filenames = ensure_tail_thumbnails(metadata, directory)
-        except (OSError, ValueError, RuntimeError, __import__("subprocess").SubprocessError) as exc:
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             filenames = []
             warnings.append(f"Tail frames unavailable; text context only: {exc}")
         root = os.path.realpath(directory)
@@ -514,18 +526,23 @@ def generate_continuity_draft(metadata, idea, directory, model, settings,
         release_memory()
     if kind != "local":
         _FORGE_LOADED.add((backend, name))
-    started = __import__("time").time()
+    started = time.time()
     try:
         if cancel is not None and cancel.is_set():
             raise ForgeError("cancelled", CANCELLED)
         try:
-            raw, stats = backend.chat(name, system, user, images,
-                                       sampling, bundle["context_length"], 600, cancel)
+            ctx = (context_for(bundle["context_length"], images) if sets_its_context(kind, name)
+                   else bundle["context_length"])
+            check_fits(kind, name, system, user, images, ctx)
+            raw, stats = backend.chat(name, system, user, images, sampling, ctx, 600, cancel)
         except urlerror.HTTPError as exc:
             if _key_refused(exc):
                 raise ForgeError("backend", KEY_REFUSED.format(where=backend.base, code=exc.code))
+            detail_text = exc.read().decode(errors="replace")
+            if server_context_error(detail_text):
+                raise server_context_error(detail_text)
             if not images or sees is not None or not 400 <= exc.code < 500:
-                raise
+                raise ForgeError("backend", f"{kind} returned {exc.code}: {detail_text[:400]}")
             images = []
             raw, stats = backend.chat(name, system,
                                        user + "\nNo images are available. Ignore attachment claims above; do not invent visual attributes. Use text context only.", images,
@@ -536,7 +553,7 @@ def generate_continuity_draft(metadata, idea, directory, model, settings,
         unloaded = backend.unload(name) if kind != "local" else True
         if unloaded:
             _FORGE_LOADED.discard((backend, name))
-    stats["seconds"] = round(__import__("time").time() - started, 1)
+    stats["seconds"] = round(time.time() - started, 1)
     prompt = _THINK.sub("", str(raw or "")).strip()
     prompt = re.sub(r"^```[^\n]*\n|\n```$", "", prompt).strip()
     fields = {}

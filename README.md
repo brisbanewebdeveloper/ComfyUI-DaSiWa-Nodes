@@ -8,13 +8,13 @@ Use **ComfyUI → Settings → Other → DaSiWa → ...** to enable or disable e
 
 ## Included Nodes
 
-### 🎬 MiniMax H3 Director
+### 🎬 MiniMaxH3 Director
 
-> 🎬 MiniMax H3 Director — The Ultimate One-Stop Video Creation Pipeline: Experience the most advanced, feature-complete MiniMax H3 Director node available for ComfyUI. Built as a comprehensive production hub, it seamlessly merges timeline-based multi-modal authoring, intelligent LLM/VLM Prompt Forge assistance, deep RefMod persona control, and high-precision continuity extensions into a single, unified workflow. Whether starting from text, images, or an existing H3 video, the Director serves as your central command deck for end-to-end synchronized video and audio generation.
+> 🎬 MiniMaxH3 Director — The Ultimate One-Stop Video Creation Pipeline: Experience the most advanced, feature-complete MiniMaxH3 Director node available for ComfyUI. Built as a comprehensive production hub, it seamlessly merges timeline-based multi-modal authoring, intelligent LLM/VLM Prompt Forge assistance, deep RefMod persona control, and high-precision continuity extensions into a single, unified workflow. Whether starting from text, images, or an existing H3 video, the Director serves as your central command deck for end-to-end synchronized video and audio generation.
 
-![MiniMax H3 Director](assets/DaSiWa-MiniMaxH3-Director.png)
-![MiniMax H3 Director](assets/DaSiWa-MiniMaxH3-Director-PromptForge.png)
-![MiniMax H3 Director](assets/DaSiWa-MiniMaxH3-Director-RefMod.png)
+![MiniMaxH3 Director](assets/DaSiWa-MiniMaxH3-Director.png)
+![MiniMaxH3 Director](assets/DaSiWa-MiniMaxH3-Director-PromptForge.png)
+![MiniMaxH3 Director](assets/DaSiWa-MiniMaxH3-Director-RefMod.png)
 
 - 🎥 **H3 modes:** T2VA/I2VA/L2VA/FL2VA in the two-image endpoint family (first/last-frame interpolation); REF2VA (9 images, 3 videos, 3 audio files; 12 total); Image Inpaint (one image → single output frame via a 5-frame pass).
 - 🖼️ **Reference Director:** separate image/video/audio lanes; drag-reorder slots, per-media prompts, external soundtracks, embedded-video V/A/V+A switch; incompatible media retained when changing modes.
@@ -22,7 +22,7 @@ Use **ComfyUI → Settings → Other → DaSiWa → ...** to enable or disable e
 - ⏱️ **Reference trims:** draggable crop markers and preview range, ▶ Play crop; 2–15s per reference window and ≤15s combined visual / ≤15s combined audio, with input-path validation.
 - 📸 **RefMods:** image/video/audio files and upstream v5 bundles from `models/refmods/`; overlay selection, strength scaling, workflow-local descriptions, runtime `<RefMod N>` → native-label resolution.
 - ✍️ **Prompt editor:** one free-text field per mode; optional structure, shot/RefMod insertion and reference-label prefill; legacy prompts migrate into that field.
-- ✨ **Prompt Forge:** review/apply H3 drafts from `models/llm`, Ollama or an OpenAI-compatible server. REF2VA picture labels define characters, places, styles and frame/pose/custom references; image-only labelled drafts need no writer vision, while mixed references retain the full REF2VA path. Choose Auto or 1–5 shots with optional per-shot descriptions; continuity retains vision context and inherited definitions. [Model setup and limitations →](docs/minimax_h3_director.md#prompt-forge-optional).
+- ✨ **Prompt Forge:** review/apply H3 drafts from `models/llm`, Ollama or an OpenAI-compatible server. REF2VA picture buttons combine character, place, style and frame roles, with optional ordered people selections (left/right, top/bottom or front/back; no order picked means the numbers say who is in the picture, not where); Pose and Custom remain exclusive; image-only labelled drafts need no writer vision, while mixed references retain the full REF2VA path. Choose Auto or 1–5 shots with optional per-shot descriptions; continuity retains vision context and inherited definitions. [Model setup and limitations →](docs/minimax_h3_director.md#prompt-forge-optional).
 - ♾️ **Continuity (opt-in):** extend a completed 24-fps H3 video/audio take from a pinned latent checkpoint; Duration controls added seconds, new-take capture is opt-in; separate next-action prompt, explicit source advancement, optional Forge draft. [Wiring and limits →](docs/h3_continuity.md).
 - 📐 **Smart resolution:** Auto/custom aspect, resolution and megapixel presets; input scaling via Torch Resize (Off/Auto/Target/Fit/Fill/Fit+pad/Divisible crop).
 - 💾 **Save/Load packs:** reference files, prompt and RefMod selections; append/overwrite with mode-limit and missing-file checks.
@@ -31,14 +31,28 @@ Use **ComfyUI → Settings → Other → DaSiWa → ...** to enable or disable e
 - 🔗 **Sequence execution:** combine Director guides through **Sequence Segment** and **Sequence Plan** for mixed FL2VA/REF2VA runs with resume, source passthrough, AV continuity, and concatenated outputs.
 - 🤝 **Safe coexistence:** `DaSiWaMiniMaxH3Director` avoids node ID collisions; saved DaSiWa workflows using the former shared ID migrate when opened.
 - 🎞️ **Frame rate:** 0.1–240 FLOAT input (default 24) and matching output for downstream nodes; Image Inpaint outputs a still.
-- ⚡ **Optional performance node:** MiniMax H3 Cache patches the connected model; cache storage supports CUDA/CPU fallback. It is a separate node, not a Director mode.
-- 💎 **Optional output processing:** RTX Upscaler & Refiner offers denoise/deblur/VSR upscale with frame-by-frame memory control; Watermark Overlay adds branding; Enhanced Video Combine encodes/muxes audio, previews output and optionally exports first/last PNG frames to ComfyUI Assets. Wire these downstream as needed; H3 latent upscaling is not shipped.
+- ⚡ **Optional performance node:** MiniMaxH3 Cache patches the connected model; cache storage supports CUDA/CPU fallback. It is a separate node, not a Director mode.
+- 💎 **Optional output processing:** MiniMaxH3 Enhanced Upscale performs latent upscale and per-step diffusion refinement in one node. RTX Upscaler & Refiner offers pixel-space denoise/deblur/VSR upscale; Watermark Overlay adds branding; Enhanced Video Combine encodes/muxes audio and previews output.
 
 [Full documentation, UI guide, and prompting reference →](docs/minimax_h3_director.md)
 
 ---
 
-### ⚡ MiniMax H3 Cache
+### 🔍 MiniMaxH3 Enhanced Upscale
+
+One node that upscales a completed MiniMax H3 video/audio latent and refines it with per-step diffusion, keeping the original audio.
+
+- Independent `spatial_tiling` (diffusion) and `temporal_chunking` (upscale + refinement), both on by default. Refinement uses tile-local H3 coordinates and a preferred automatic layout capped at 2.1 MP per tile. If that layout cannot fit the memory estimate, smaller spatial tiles are planned down to the existing 512px floor; no additional tile controls or wiring are needed.
+- Learned safetensors upscaling from `models/latent_upscale_models/`, or `interpolation`; no automatic choice, no fallback.
+- Factor-only scaling (default **2.0**), refinement defaults CFG 1, 1 step, denoise 0.2 (`0` skips refinement). Native packed video/audio `LATENT` output; the original audio stream is returned unchanged.
+- Optional Director guide + H3 video VAE re-encode endpoint images at the enlarged resolution; works without a Director.
+- Continuity: keep Append & Stage before the upscaler and feed it the cumulative latent.
+
+[Upscaler wiring, sockets, checkpoint selection and limits →](docs/minimax_h3_tiled_upscale.md) · [Continuity setup, source import and timing →](docs/h3_continuity.md)
+
+---
+
+### ⚡ MiniMaxH3 Cache
 
 An approximate, model-scoped whole-block-stack residual cache for ComfyUI's native MiniMax H3 model.
 
@@ -296,7 +310,7 @@ Bridge any string/text node through **DaSiWa Random String Picker** to randomize
 
 ### 🎯 Seed Control
 
-**Seed Control** extracts the MiniMax H3 Director's seed panel into a standalone node — the same seed UX for any workflow, without a Director in the graph.
+**Seed Control** extracts the MiniMaxH3 Director's seed panel into a standalone node — the same seed UX for any workflow, without a Director in the graph.
 
 - **Full 64-bit seeds:** unsigned `0..0xFFFFFFFFFFFFFFFF` seed field, matching the H3 seed space.
 - **Random|Fixed switch:** one segmented switch (a single control, Pixaroma style) — Random rolls a fresh seed on every queue, Fixed keeps the current seed for repeatable results; **New** rolls a fresh seed and keeps the selected mode, **Use Last** restores the previous seed and flips to Fixed. Stepping, typing, and the switch all lock the seed as Fixed.
@@ -380,5 +394,5 @@ A commit on local or Gitea `main` does not automatically appear on the separate 
 - The RTX implementation in this collection is based on the excellent work by [Deno2026/comfyui-deno-custom-nodes](https://github.com/Deno2026/comfyui-deno-custom-nodes).
 - Lora-Loader is based on [Brojakhoeman/Loradaddyloaderltx](https://github.com/Brojakhoeman/Loradaddyloaderltx/tree/main).
 - Ideas for Watermark Overlay are inspired by [Artificial-Sweetener/comfyui-WhiteRabbit](https://github.com/Artificial-Sweetener/comfyui-WhiteRabbit)
-- MiniMax H3 Director was inspired by the LTX Director concept from [whatdreamscost](https://github.com/whatdreamscost)
-- MiniMax H3 Director RefMod integration (saved person references, `.safetensors` latent format, strength scaling) is based on the design and file format established in [Luisacaotica/ComfyUI-MiniMaxH3Mod](https://github.com/Luisacaotica/ComfyUI-MiniMaxH3Mod). The DaSiWa implementation was contributed by [kasimalperenyavuz-design](https://github.com/kasimalperenyavuz-design) in [PR #45](https://github.com/darksidewalker/ComfyUI-DaSiWa-Nodes/pull/45). It is standalone — no runtime dependency on the upstream pack — but both can be installed side-by-side and share the same RefMod files in `models/refmods/`.
+- MiniMaxH3 Director was inspired by the LTX Director concept from [whatdreamscost](https://github.com/whatdreamscost)
+- MiniMaxH3 Director RefMod integration (saved person references, `.safetensors` latent format, strength scaling) is based on the design and file format established in [Luisacaotica/ComfyUI-MiniMaxH3Mod](https://github.com/Luisacaotica/ComfyUI-MiniMaxH3Mod). The DaSiWa implementation was contributed by [kasimalperenyavuz-design](https://github.com/kasimalperenyavuz-design) in [PR #45](https://github.com/darksidewalker/ComfyUI-DaSiWa-Nodes/pull/45). It is standalone — no runtime dependency on the upstream pack — but both can be installed side-by-side and share the same RefMod files in `models/refmods/`.
