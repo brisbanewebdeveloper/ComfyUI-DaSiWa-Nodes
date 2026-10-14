@@ -231,9 +231,23 @@ class DaSiWaH3TiledUpscale:
             'continuity_mask_strength': ('FLOAT', {'default': 1.0, 'min': 0.0, 'max': 1.0, 'step': 0.05,
                 'tooltip': '0: original hard mask. 1: full smoothstep ramp over the existing Continuity overlap. Ignored unless soft refine is enabled and Continuity is active.'}),
             'spatial_tiling': ('BOOLEAN', {'default': True,
-                'tooltip': 'Split diffusion into spatial tiles. Off uses the full target canvas; never re-enabled automatically.'}),
+                'tooltip': 'Allow automatic spatial tiling for diffusion. A single full-canvas tile uses native sampling without a tiled wrapper. Off always uses the full canvas. Independent of memory-budget enforcement.'}),
             'temporal_chunking': ('BOOLEAN', {'default': True,
-                'tooltip': 'Split learned upscale and diffusion into temporal windows. Off processes the complete video in each pass.'}),
+                'tooltip': 'Allow automatic temporal windows for learned upscale and diffusion, up to 30 latent tokens per planned window. Short videos may use one window. Off processes the complete video. Independent of memory-budget enforcement.'}),
+            'spike_guard': ('BOOLEAN', {'default': False,
+                'tooltip': 'Optional correction for unusually strong local latent deviations introduced by learned upscaling, which may appear as blown-out or discolored patches after decoding. Compares the upscaled result with the source and gently corrects detected regions before diffusion refinement. Experimental and default off: may suppress real detail. Evaluated signature is specific to 3d_conv_v1; other checkpoints are not validated. Ignored for interpolation.'}),
+            'guard_sensitivity': ('FLOAT', {'default': 4.3, 'min': 1.5, 'max': 12.0, 'step': 0.1,
+                'tooltip': 'Detection threshold, not correction strength. Lower values detect more regions and increase the risk of correcting real detail; higher values target only stronger outliers. Default 4.3. Ignored when Spike Guard is off, interpolation is selected, or strength is 0.'}),
+            'guard_strength': ('FLOAT', {'default': 1.0, 'min': 0.0, 'max': 1.0, 'step': 0.05,
+                'tooltip': 'How strongly detected regions are corrected toward the source-consistent low-resolution signal, with soft edges. 0 leaves the latent unchanged and skips guard allocations; 1 applies the full correction. Does not control the detection threshold. Ignored when Spike Guard is off or interpolation is selected.'}),
+            'guard_mode': (['burn_direction', 'both'], {'default': 'burn_direction',
+                'tooltip': 'burn_direction (default): detect outliers matching one known 24-channel latent artifact pattern. Direction means the sign of that channel pattern, not a direction in the image or a brightness threshold. both: also detect the opposite sign of the same pattern, not all artifact types; broader detection can correct legitimate detail. Ignored when Spike Guard is off, interpolation is selected, or strength is 0.'}),
+            'enforce_memory_budget': ('BOOLEAN', {'default': True,
+                'display_name': 'Memory Planning',
+                'tooltip': 'On: enforce the estimated diffusion budget with the selected memory reserve. Off: skip estimated budget rejection; you are responsible for actual OOM risk. Spatial/temporal planning, ComfyUI memory management and host RAM/spike guard checks remain active.'}),
+            'memory_reserve_pct': ('FLOAT', {'default': 5.0, 'min': 0.0, 'max': 100.0, 'step': 5.0, 'display': 'slider',
+                'display_name': 'Memory Reserve (%)',
+                'tooltip': 'Workspace reserve after device and model reservations. Default 5% is aggressive, not a VRAM guarantee. 0% still enforces explicit estimated costs; 100% leaves no refinement budget. Ignored when Memory Planning is off.'}),
         }}
 
     @torch.inference_mode()
@@ -243,7 +257,9 @@ class DaSiWaH3TiledUpscale:
                 sampler_name='euler', scheduler='simple', memory_budget_mb=0,
                 sampler=None, noise=None, upscale_precision='auto', continuity_context=None,
                 continuity_soft_refine=False, continuity_mask_strength=1.0,
-                spatial_tiling=True, temporal_chunking=True):
+                spatial_tiling=True, temporal_chunking=True,
+                spike_guard=False, guard_sensitivity=4.3, guard_strength=1.0, guard_mode='burn_direction',
+                enforce_memory_budget=True, memory_reserve_pct=5.0):
         import comfy.model_management as mm
         import comfy.model_base
         import comfy.samplers
@@ -280,8 +296,8 @@ class DaSiWaH3TiledUpscale:
         width, height = target_size(video, scale)
         if director_guide is not None and not isinstance(director_guide, dict):
             raise ValueError('director_guide must be a MiniMax H3 Director guide.')
-        if director_guide is not None and director_guide.get('mode') == 'Image Inpaint':
-            raise ValueError('H3 Tiled Upscale handles video modes, not Image Inpaint.')
+        # Director Image Inpaint is a native five-frame I2V pass. Keep its
+        # complete AV latent through upscale/refine; extract the still after decode.
         device = mm.get_torch_device()
         budget, streaming_weights, reserved = refinement_memory_budget(model, device, memory_budget_mb)
         model_bytes = int(model.model_size()) if device.type != 'cpu' else 0
@@ -296,15 +312,28 @@ class DaSiWaH3TiledUpscale:
                           streaming_weights=streaming_weights,
                           reserved_bytes=reserved + audio.numel() * (6 * audio.element_size() + 8),
                           audio_tokens=audio.shape[-2] * audio.shape[-1],
-                          latent_element_size=video.element_size(), enforce_budget=denoise > 0,
-                          spatial_tiling=spatial_tiling, temporal_chunking=temporal_chunking)
+                          latent_element_size=video.element_size(), enforce_budget=enforce_memory_budget and denoise > 0,
+                          spatial_tiling=spatial_tiling, temporal_chunking=temporal_chunking,
+                          workspace_reserve_pct=memory_reserve_pct)
         ranges = temporal_ranges(video.shape[2], plan['chunk_tokens'], plan['temporal_overlap_tokens'])
+        spatial_split = spatial_tiling and (plan['tile_width'] < width or plan['tile_height'] < height)
         # CPU staging is bounded by the complete output+noise, not constant-memory
         # streaming. Refuse an unsafe host allocation instead of relying on OOM.
         output_shape = (*video.shape[:3], height // 16, width // 16)
-        bytes_needed = math.prod(output_shape) * video.element_size() * 4 + audio.numel() * audio.element_size() * 3
+        output_bytes = math.prod(output_shape) * video.element_size()
+        bytes_needed = output_bytes * 4 + audio.numel() * audio.element_size() * 3
+        guard_active = spike_guard and upscale_model != 'interpolation' and guard_strength != 0
+        if guard_active:
+            if guard_mode not in ('burn_direction', 'both') or not math.isfinite(float(guard_sensitivity)) or guard_sensitivity <= 0:
+                raise ValueError('H3 spike guard needs a valid mode and finite positive sensitivity.')
+            if not math.isfinite(float(guard_strength)) or not 0 <= guard_strength <= 1:
+                raise ValueError('H3 spike guard strength must be finite and between 0 and 1.')
+            from .h3_spike_guard import spike_guard_memory_bytes
+            # Guard completes before full noise/stitched refinement allocations.
+            bytes_needed = max(bytes_needed, output_bytes + spike_guard_memory_bytes(video.shape, output_shape))
         if bytes_needed > int(mm.get_free_memory(torch.device('cpu'))) * 0.6:
-            raise MemoryError('H3 upscale output/noise staging exceeds the conservative available-RAM budget. Reduce target size or video length.')
+            stage = 'output/noise staging or spike guard' if guard_active else 'output/noise staging'
+            raise MemoryError(f'H3 upscale {stage} exceeds the conservative available-RAM budget. Reduce target size or video length, or disable the spike guard.')
         first = start_image if start_image is not None else director_endpoint(director_guide, 'first_frame')
         last = director_endpoint(director_guide, 'last_frame')
         if continuity is not None:
@@ -340,6 +369,12 @@ class DaSiWaH3TiledUpscale:
         finally:
             if backend is not None:
                 backend.close()
+        guard_note = 'spike guard: off' if guard_strength != 0 else 'spike guard: off (strength=0)'
+        if spike_guard and selected == 'interpolation':
+            guard_note = 'spike guard: skipped (interpolation)'
+        elif guard_active:
+            from .h3_spike_guard import spike_guard as repair_spikes
+            upscaled, guard_note = repair_spikes(video, upscaled, guard_sensitivity, guard_strength, guard_mode)
         audio_cpu = audio.to('cpu')
         if continuity is not None and denoise > 0:
             from .h3_upscale_continuity import align_continuity_conditioning
@@ -351,7 +386,11 @@ class DaSiWaH3TiledUpscale:
                   f"overlap={plan['overlap']}px; temporal={len(ranges)} chunks; "
                   f"spatial_tiling={'on' if spatial_tiling else 'off'}; "
                   f"temporal_chunking={'on' if temporal_chunking else 'off'}; "
-                  f"audio=original; {endpoint_info}; {plan['explanation']}")
+                  f"enforce_memory_budget={'on' if enforce_memory_budget else 'off'}; "
+                  f"memory_reserve_pct={memory_reserve_pct:g}; "
+                  f"spatial_split={'on' if spatial_split and denoise > 0 else 'off'}; "
+                  f"temporal_split={'on' if len(ranges) > 1 else 'off'}; "
+                  f"audio=original; {endpoint_info}; {guard_note}; {plan['explanation']}")
         if continuity is not None:
             report += '; ' + continuity['explanation']
             report += (f'; soft_refine_mask={continuity_mask_strength:g}' if continuity_soft_refine and denoise > 0
@@ -376,7 +415,7 @@ class DaSiWaH3TiledUpscale:
         if not getattr(full_noise, 'is_nested', False) or len(full_noise.tensors) != 2:
             raise ValueError('The supplied NOISE must generate native video+audio nested tensors.')
         working = model.clone()
-        if spatial_tiling:
+        if spatial_split:
             working.set_model_unet_function_wrapper(H3TiledDiffusion(plan['tile_width'], plan['tile_height'], plan['overlap'], coordinates='local'))
         completed = None
         try:

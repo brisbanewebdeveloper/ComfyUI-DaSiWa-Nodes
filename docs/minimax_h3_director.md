@@ -55,13 +55,15 @@ Set each segment's `run` switch. When it is off, supply `source_images` and opti
 | L2VA | Finish at an image | Last-frame image |
 | FL2VA | Start and/or finish at an image | Up to two endpoint images; zero works as text-only |
 | REF2VA | Borrow identity, style, motion, composition or sound | Up to 9 images, 3 videos, 3 audio clips; 12 files total |
-| Image Inpaint | Edit/refine a still | Exactly one image, no video/audio; native five-frame pass yields one output frame (use Get Image from Batch) |
+| Image Inpaint | Edit/refine a still | Exactly one image, no video/audio references; native five-frame pass yields one output frame (use Get Image from Batch). Optional Enhanced Upscale goes before decode/extraction. |
 
 Endpoint modes accept images only. Switching modes hides incompatible timeline items rather than deleting them; switching back restores them. T2VA does not use those hidden references. REF2VA audio needs at least one visual reference. Each reference video/audio crop must be 2–15 seconds; combined visual video length and combined audio length must each stay within 15 seconds. The Director reports violations in its node status before native execution.
 
 ## Work in the timeline
 
 Choose the Image, Video or Audio lane, then use **+**, drag/drop or paste (Ctrl+V). Media is saved under ComfyUI's `input/` folder. Click a tile to edit its description, trim or remove it; drag to reorder. Pasting onto a selected tile replaces it without moving its slot. Video tiles show a first-frame thumbnail, and audio tiles show a waveform. Video and audio crops have draggable endpoints and a crop-play preview.
+
+Audio and video previews show a source-time crop track, live playback line and white draggable cursor grip. Audio also shows the full-file amplitude waveform, with the selected crop highlighted and the rest dimmed. Drag either endpoint to resize the crop, or drag inside it to move the whole selection. A live playhead and source-time readout follow both **Play crop** and the native media player. Drag the white grip at the top of the playhead to choose a playback position without changing the crop; the native player’s Play button starts there. Arrow keys move the focused grip by 1 second, Shift+Arrow by 0.1 seconds. Scrubbing leaves crop-only playback and returns to the full-file player. **Play crop** always starts at the crop start and stops at its end, waiting for media readiness and the seek to complete. Audio/video sources that refuse HTTP seeking use a temporary local Blob instead; this needs the compressed file in browser memory until the preview closes. Closing the preview stops playback. Existing timeline waveform data is reused; otherwise the browser decodes the file once for that preview, retaining only compact amplitude peaks afterward. Long files need additional temporary browser memory. If waveform decoding fails, audio playback and crop controls remain available.
 
 For a REF2VA video tile, choose **V** (frames), **A** (embedded sound), or **V+A** (both). An attached soundtrack shares its video's trim. Audio gets its own `<Audio N>` label; image, video and audio labels are numbered within their type in timeline order. Use those labels consistently in your prompt.
 
@@ -76,7 +78,10 @@ The Resolution panel offers Auto or custom aspect ratio and resolution. Auto asp
 | Off | Keep the input tensor as-is |
 | Auto | Downscale only if needed to a 2048-pixel short side; never enlarge smaller inputs |
 | Target - Selected Aspect & Resolution | Stretch to the selected canvas |
-| Fit / Fill and crop / Fit and pad / Long side with divisible crop | Use the corresponding Torch Resize behavior against the canvas |
+| Fit | Preserve source aspect inside the canvas box, with dimensions divisible by 16; output may be smaller than the canvas, without padding or cropping |
+| Fill and crop | Preserve source aspect, scale to cover the canvas and center-crop excess edges; output fills the canvas |
+| Fit and pad | Preserve source aspect, fit inside the canvas and center with black padding; output fills the canvas without removing source edges |
+| Long side with divisible crop | Match the source long side to the corresponding canvas dimension, then center-crop the other side to fit the box and the 16-pixel grid; output may be smaller than the canvas |
 
 ## Write a prompt
 

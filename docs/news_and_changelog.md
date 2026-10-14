@@ -2,9 +2,37 @@
 
 Collection-wide news and change history for the DaSiWa Custom Nodes — one place to see what changed across every node. Per-node deep dives (UI guides, wiring, options) stay in their own docs, linked from the README.
 
-This changelog covers **2026-07-05 → 2026-10-09**. Older history lives in the git log. Entries within each section are listed **newest first**.
+This changelog covers **2026-07-05 → 2026-10-13**. Older history lives in the git log. Entries within each section are listed **newest first**.
 
 ## News
+
+- **Frontend fixes (Git update after 0.5.16):** Director manual prompt edits survive switching between a Continuity source and No source. Advanced LoRA Loader mounts its existing stack editor in both renderers; Prompt Writer keeps the prefix compact while the idea grows, Wildcard Builder retains its scroll panel, and Enhanced Video Combine exposes Help in Nodes 2.0. Saved node IDs and backend inputs remain unchanged; no package version bump.
+
+- **H3 reserve slider (0.5.16):** Enhanced Upscale exposes Memory Planning and a 0–100% Memory Reserve slider in 5-point steps, default 5%. Turning planning off bypasses estimated diffusion-budget rejection at the user's OOM risk; independent split settings, native memory management and host RAM guards remain active. The legacy MB cap is hidden but retained, and the appended slider preserves old workflow slots. The aggressive default is not a universal OOM guarantee.
+
+- **H3 Image Inpaint upscale (10-13, 0.5.15):** Enhanced Upscale accepts the Director's complete five-frame I2V pass instead of rejecting its guide mode. Interpolation and learned latent upscale support optional native diffusion refinement and start-image re-encoding; decode and extract the still afterward. Source denoise masks and video-only Continuity restrictions remain unchanged. Native CPU tests exercise the short sequence with full-canvas/tiled sampling and small random learned checkpoints; pretrained visual quality is a separate validation. [Wiring →](minimax_h3_tiled_upscale.md#image-inpaint)
+
+- **H3 Forge next-action priority (10-12, 0.5.14):** A nonblank continuation idea takes priority over the old action draft and reference instructions. Structured history contributes subject identity only; plain history is used as past-scene evidence when tail images are unavailable, including text-only retries after rejected images. Near-identical generated actions trigger an advisory warning, not an Apply block or automatic retry. Empty ideas retain the existing natural-continuation/current-draft path. [Usage and limits →](h3_continuity.md#forge-next-action-priority)
+
+- **Seamless Loop RTX backend (0.5.13):** Adds opt-in RTX Frame Generation transition interpolation, LOW/MEDIUM/HIGH quality (HIGH default) and CUDA device selection. Native RIFE/FILM remains the default; existing widget positions and exact-endpoint behavior stay unchanged. RTX needs no RIFE/FILM checkpoint and does not multiply video FPS. Small real RTX 5090 tests cover overlap/short bridges, CPU/CUDA input and default/custom caller streams. [Usage and limits →](seamless_loop.md)
+
+- **Enhanced Video Combine memory use (10-12, 0.5.12):** Frame-wise pingpong encoding without a reversed batch copy; bit-depth detection samples before CPU/float32 conversion, including strided inputs. Disabled frame passthrough retains no source storage. Adds default-off `free_memory_if_needed` for pressure-triggered native cache/pinned-memory reclamation before encoding and at five-second wall-clock intervals. Live inputs remain allocated; no global GPU offload or swap-free guarantee. [Memory use and limits →](enhanced_video_combine.md#memory-use-on-long-videos)
+
+- **Director audio/video preview (10-12, 0.5.12):** Full-file audio amplitude waveform; audio and video previews share highlighted crop, draggable endpoints/range, draggable/keyboard playback cursor and source-time readout. Play crop waits for readiness/seek completion and uses a local media Blob if HTTP seeking is refused. Reuses timeline peaks; browser decoding combines channel peaks without cancelling stereo signals. Closing the preview stops playback and releases visual resources. Fixes a queued-pause race that could disable the Play crop end boundary. [Usage →](minimax_h3_director.md#work-in-the-timeline)
+
+- **YuE2 Prompt Writer presets (0.5.11):** Adds separate Song Style, Lyrics and Instrumental Style targets, also available in Advanced Analyze. Editable guides keep musical instructions and sung words separate; detail/creativity are music-aware, visual styles are ignored, and lyric prefixes use line breaks. Existing widgets, defaults and single-STRING output stay unchanged. ABC planning, duration and instrumental score conversion remain downstream. [Usage →](llm_nodes.md#yue2-presets)
+
+- **H3 memory planning (10-11, 0.5.10):** Enhanced Upscale adds default-on `enforce_memory_budget`, appended after existing widgets/callable parameters. Planning retains model/device/buffer accounting with 25% rather than 35% workspace headroom; disabling enforcement permits attempts beyond the diffusion estimate while retaining split settings and host RAM/spike guard checks. Single full-canvas plans use native sampling. Existing saved values stay in place; automatic geometry and seeded outputs can differ. Adapted from [PR #76](https://github.com/darksidewalker/ComfyUI-DaSiWa-Nodes/pull/76), thanks to @sherics. [Controls and limits →](minimax_h3_tiled_upscale.md)
+
+**Public release 0.5.9 consolidates the changes below.** Earlier intermediate development versions 0.5.10–0.5.12 were consolidated into 0.5.9; the new 0.5.10–0.5.16 entries above are subsequent updates, not those earlier development snapshots. Includes full RTX hover help, refreshed RTX node screenshots and the Frame Generation HIGH default; obsolete Director progress JSON removed. Forge preview is vertically resizable.
+
+- **RTX RAM-pressure cleanup and Free Both (0.5.9):** Both RTX nodes reclaim native execution caches and releasable model pins before rejecting a RAM output allocation, then re-check the safety budget. No running-executor reset or global GPU offload into RAM; cache eviction needs ComfyUI RAM-pressure cache support. The memory toolbar adds **Free Both**, retaining existing Free System RAM behavior. Full input/output batches still require storage.
+
+- **RTX Frame Generation (0.5.9):** Adds separate pair-based interpolation with multiplier 2–16 or specific timestep, LOW/MEDIUM/HIGH quality (HIGH default), cut controls and optional RGB10A2. Preserves originals/endpoints; bounded staging, targeted pressure reclamation, opt-in mmap and cancellation cleanup. Visible RTX names drop the DaSiWa prefix while old upscaler registration/interface/JavaScript IDs stay unchanged. No minimum SDK dependency bump. Small real RGB8/RGB10A2 tests cover CPU/CUDA input and default/custom caller streams; native custom-stream -12 is avoided through synchronized default-stream calls. [Timing and limits →](rtx_frame_generation.md)
+
+- **H3 opt-in Spike Guard (0.5.9):** Enhanced Upscale adds experimental correction of strong local latent deviations after learned upscale, default off. Single-sign or either-sign artifact-pattern detection, sensitivity and strength are optional; frame-wise FP32 work avoids a full-output FP32 copy. Guard memory is budgeted, loops are cancellable, and diagnostics report the actual changed pixel bounds/latent frames. Current tile planner, Continuity accounting and original audio are retained. Pretrained visual quality still needs same-latent comparison renders. [Options and limits →](minimax_h3_tiled_upscale.md)
+
+- **RTX SDK-aware enhancement (10-10, 0.5.9):** RTX Upscaler & Refiner adds optional RGB10A2 10-bit processing, per-pass strengths, available Streaming modes and a final TrueHDR pass. SDK capabilities determine availability; old DaSiWa workflow interfaces and official NVIDIA VFX node coexistence are retained. HDR outputs normalized BT.2020/PQ values, not an automatically tagged HDR video. High Bitrate guidance is corrected for clean/lossless sources. [Options and limits →](rtx_upscaler_refiner.md)
 
 - **H3 local-tile refinement and video RefMod fixes (10-09, 0.5.8):** Enhanced Upscale uses native tile-local H3 coordinates and prefers the Talon V2 automatic layout under a 2.1 MP tile cap. If the preferred geometry cannot fit the estimate, smaller spatial tiles remain available. Existing sockets, Director/CFGGuider integration, protected Continuity prefix and original audio are retained; pending Continuity guides are reserved in planning. Video RefMods use native 2 fps Qwen sampling with matching timestamps while retaining the full DiT reference latent. No new controls. [Wiring and limits →](minimax_h3_tiled_upscale.md)
 
@@ -128,6 +156,14 @@ Quick reference for the version bumps inside this window, newest first:
 
 | Version | Date | Headline |
 |---|---|---|
+| 0.5.16 | 10-13 | H3 Memory Planning toggle and configurable reserve slider (0–100%, default 5%); legacy MB caps retained |
+| 0.5.15 | 10-13 | H3 Enhanced Upscale support for the Director Image Inpaint five-frame pass, including optional native refinement |
+| 0.5.14 | 10-12 | H3 Forge continuation idea priority, identity-only structured history, text-only fallback context and advisory repeated-action warning |
+| 0.5.13 | 10-12 | Seamless Loop opt-in RTX transition interpolation, quality and CUDA device selection; native RIFE/FILM default retained |
+| 0.5.12 | 10-12 | Director audio/video waveform, crop and playback cursor; seek readiness/Blob fallback; bounded Video Combine staging and opt-in RAM reclamation |
+| 0.5.11 | 10-11 | YuE2 Song Style, Lyrics and Instrumental Style Prompt Writer/Advanced Analyze presets |
+| 0.5.10 | 10-11 | Git update: H3 optional budget enforcement, 25% workspace headroom, native single-tile sampling and preserved legacy widget/callable positions (#76) |
+| 0.5.9 | 10-11 | Consolidated public release: RTX Frame Generation (HIGH default), SDK-aware RTX 10-bit/TrueHDR enhancement, RAM-pressure cleanup, Free Both, H3 opt-in Spike Guard, complete hover help and updated node screenshots |
 | 0.5.8 | 10-09 | H3 tile-local refinement, automatic tile layout and Continuity planning reserve; video RefMod Qwen sampling and timestamps |
 | 0.5.7 | 10-09 | Automatic saved LLM server settings; combined local/remote choices and complete nested local discovery |
 | 0.5.3 | 10-07 | Joint target-grid tile/chunk selection, edge-overlap cost and per-tile keyframe budget |
@@ -194,6 +230,12 @@ Quick reference for the version bumps inside this window, newest first:
 
 ### MiniMax H3 Director (v1)
 
+- **Git fix after 0.5.16:** Manual prompt edits immediately update the new-clip and continuation stores, preventing a source/No source switch from restoring an older Forge draft. Empty prompts and whitespace are preserved. Explicit Forge Apply and programmatic Continuity templates retain their context-specific behavior. Added source round-trip regression tests.
+
+- **10-12 (0.5.14):** Forge places a nonblank next-action idea after reference/context instructions and removes old story/draft actions from that request. Structured history retains subject definitions; plain history is omitted with source-tail evidence and restored as historical context for text-only fallback, with a fresh context-budget check. Action-only similarity warns without blocking Apply or regenerating; empty-idea behavior and reference/workflow settings are unchanged. Mocked-backend tests cover idea precedence, structured/plain history, repeated actions and rejected-image fallback.
+
+- **10-12 (0.5.12):** Audio previews show full-source channel amplitude peaks; audio/video previews share highlighted crop, independent draggable/keyboard playback cursor and source-time readout. Crop playback waits for readiness and seeking, falls back to a local Blob for non-seekable HTTP media, and stops at the selected end even after queued native pause events. Closing stops playback and releases preview resources; failed waveform decoding leaves playback/cropping available.
+
 - **10-09 (0.5.8):** Video RefMods are presented to Qwen at the native 2 fps rate with matching half-second timestamps; the full video latent remains available to DiT. Image RefMods keep their existing presentation.
 
 - **10-03 (0.4.75, #64):** Append & Stage allocates a fresh checkpoint ID per executed commit instead of reusing an ID from cached Director Guide outputs. Consecutive new takes and continuation rerolls keep separate immutable checkpoints, preserve the pinned parent and leave capture-off behavior unchanged. Added CPU regression coverage for reused contexts, legacy run IDs, publish/readback and existing checkpoint preservation.
@@ -242,6 +284,10 @@ Quick reference for the version bumps inside this window, newest first:
 - **08-03:** initial integration of the timeline-based H3 Director and Guide nodes.
 - **Earlier additions (pre-window):** embedded video audio extraction (a video can supply its own audio reference; V / A / V+A stream switch per video clip), standalone-audio trim support with waveform preview + draggable crop markers, attached soundtracks that share a video's trim window, FL2VA ↔ REF2VA mode-switch safety (incompatible references are preserved, not deleted), and hardened video duration detection with a container-level fallback.
 
+### MiniMaxH3 Enhanced Upscale
+
+- **10-11, 0.5.10:** Adapt #76 with default-on `enforce_memory_budget` appended after existing controls. Retain RAM/guard checks and independent split settings; reduce diffusion workspace headroom from 35% to 25%. Omit the tiled wrapper for a single full-canvas plan. Legacy positional restore and save/reload verified in the frontend; 302 focused tests pass, including native CPU H3 sampling. Large pretrained GPU render quality and OOM margins remain unverified.
+
 ### MiniMax H3 Cache & Patch Comfy Kitchen Attention
 
 Patch Comfy Kitchen Attention was retired in **0.4.68**; the entries below describe historical releases.
@@ -265,6 +311,8 @@ Patch Comfy Kitchen Attention was retired in **0.4.68**; the entries below descr
 
 ### Advanced LoRA Loader (formerly LTX-2.3)
 
+- **Git fix after 0.5.16:** Reuses the stack painter and pointer controls in a DOM canvas for classic and Nodes 2.0. Inline value editors follow the mounted surface; resize, removal/re-add and asynchronous key-count updates repaint it. Existing stack, model type and cache input slots remain canonical on workflow reload. Includes an isolated browser regression script; LoRA application is unchanged.
+
 - **09-08:** **Civitai mirror links + (i) panel rework (0.4.35):** the (i) panel now always shows **both** Civitai mirror links — the `.com` link labeled `BLUE:` (blue) and the `.red` link labeled `RED:` (red); the labels are plain text, only the URL is clickable. Backend (`nodes/lora_info.py`): the by-hash lookup runs on `.com` first and **falls back to the `.red` mirror** on a 404 (verified byte-identical mirror, same `modelId`/`versionId`), and results are memoized **including misses** — a negative lookup no longer re-hits the Civitai API on every panel open (the stored error text is preserved in the cache entry; the panel's **Refresh** button forces a re-lookup via `refresh=true`). Panel layout: the file name moved to its own full-width row above the controls (long folder paths wrap independently and can no longer stretch the button row), and the sha256 hint sits on its own row directly under the name (9 px, `user-select:all`). The earlier `.com`/`.red` domain selector buttons and the `civitai_domain` localStorage/property machinery were removed with the rework — both links are always shown.
 - **08-29:** **Trash button (0.4.29):** each slot row gained a trash button (plain canvas paths, ASCII-drawn trash-can, no emoji) placed directly right of the info button. Clicking it resets that slot's LoRA back to "None" (the STR / VIS / A multipliers are kept — exactly like picking "None" in the slot picker), so a LoRA can be unstacked without reopening the picker. The info button shifted slightly left (x 976 → 962) to make room; the trash button occupies the previous info x. UI-only, no backend change.
 - **08-29:** **LoRA info button (0.4.28):** each slot row gained an ⓘ glyph at its right edge. It opens an info panel with the LoRA's Civitai link (SHA-256 looked up on Civitai's `model-versions/by-hash` API, results cached in `lorainfo/`), trigger/trained words from the safetensors header and Civitai (click-select, copy), and preview images (Civitai plus a local sidecar image next to the LoRA if present). Two new GET-only routes (`/dasiwa/ltx2/lorainfo`, `/dasiwa/ltx2/loraimg`) in `nodes/lora_info.py`; no new dependencies.
@@ -276,13 +324,17 @@ Patch Comfy Kitchen Attention was retired in **0.4.68**; the entries below descr
 
 ### RTX Upscaler & Refiner
 
-- **08-23:** output batch now allocated lazily (kernel-decided, no up-front memory pressure); `use_mmap` **off by default**.
+- **08-23:** output batch switched to `torch.empty` (no zero-fill); `use_mmap` **off by default**. Clarification: CUDA still reserves full storage immediately; CPU lazy page commitment does not protect a fully written oversized batch. Current RTX allocation capacity-checks RAM and budgets GPU working memory.
 - **08-17:** **`use_mmap` disk-backed fallback** as a permission switch (VRAM → RAM → disk chain) plus default-on `auto_unload_models`.
 - **08-14:** `empty_cache` made optional to restore API workflow compatibility (fixes #24, PR #26).
 - **08-06:** VRAM-aware output allocation; optional `empty_cache` switch; fixed `use_mmap` swap bloat.
 - **08-01:** adaptive CPU RAM reserve shared with the Watermark compositor.
 
 ### Enhanced Video Combine
+
+- **Git fix after 0.5.16:** Adds a Help button beside preview controls so the existing in-app guide is accessible in Nodes 2.0 as well as classic canvas. Classic title-bar help remains available.
+
+- **10-12 (0.5.12):** Encoding streams original/pingpong frames without an extended batch allocation. Bit-depth detection bounds its sample before CPU/float32 conversion, including non-contiguous input. `pass_frames=false` returns an empty tensor with no source storage. Adds optional default-off `free_memory_if_needed`: inactive caches, releasable pins, then active caches under pressure, with actual RAM rechecks and five-second wall-clock throttling. Live inputs and requested full-frame outputs still require memory; no global GPU-model offload. CPU/CUDA storage tests, native-cache eviction and a real PyAV encode are covered.
 
 - **09-19:** Video outputs are no longer advertised as `ui["images"]` assets; image-only consumers no longer receive video entries.
 
@@ -298,6 +350,8 @@ Patch Comfy Kitchen Attention was retired in **0.4.68**; the entries below descr
 
 ### Wildcard & Preset Prompt Builder
 
+- **Git fix after 0.5.16:** Keeps the category/preview panel height bounded in Nodes 2.0 and focuses the panel when clicking its non-interactive area, allowing native widget wheel capture to scroll its contents without changing canvas zoom. Native controls retain focus.
+
 - **10-03 (0.4.74, #62):** Reload saved selections and weights after node/graph configuration, including workflow and generated-image loading. The picker reflects serialized state and retains restored entries on the next interaction, including when the library loads before or after restoration.
 
 - **08-17:** library additions: Background, Intimate Backgrounds, Weapons & Items; duplicate entries merged.
@@ -305,6 +359,8 @@ Patch Comfy Kitchen Attention was retired in **0.4.68**; the entries below descr
 - **07-30:** node added: dual Booru / Natural-Language wildcard library, weighted bounded prompts, reproducible rerolls.
 
 ### LLM / VLM Analyze
+
+- **Git fix after 0.5.16:** Prompt Writer marks its native text fields for scoped Nodes 2.0 layout: start_with stays compact and idea receives extra node height. Classic sizing callbacks and serialized inputs are retained.
 
 - **10-09 (0.5.7):** Prompt Writer and Advanced nodes share saved single-user DaSiWa LLM server settings automatically; `DASIWA_LLM_ALLOW_SETTINGS` is no longer required. Local and configured server models remain listed together, including all sibling model folders and GGUFs below a common local directory. Environment priority, credential-source pairing and multi-user isolation are preserved.
 
