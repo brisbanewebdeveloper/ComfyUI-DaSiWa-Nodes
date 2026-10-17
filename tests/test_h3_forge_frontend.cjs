@@ -99,7 +99,7 @@ test('replacing or disabling a reference cannot retain its textual appearance', 
   }
 });
 
-function directorHook({ items = [], continuing = false, useReferences = false, prompt = '' } = {}) {
+function directorHook({ items = [], continuing = false, useReferences = false, prompt = '', displayed = null } = {}) {
   const source = fs.readFileSync(path.join(__dirname, '..', 'js', 'minimax_h3_director.js'), 'utf8');
   const start = source.indexOf('  const forgeItems =');
   const end = source.indexOf('  if (modeWidget)', start);
@@ -112,6 +112,9 @@ function directorHook({ items = [], continuing = false, useReferences = false, p
   const contextKey = () => JSON.stringify([state, builderState, c]);
   const ctx = { ...helpers(), state, builderState, node,
     activeItems: () => state.items.filter(i => i.enabled !== false), isLockedSlot: () => false,
+    // REF2VA displays every enabled item; `displayed` stands in for a frame
+    // mode's slot filter.
+    displayedItems: () => (displayed ?? (all => all))(state.items.filter(i => i.enabled !== false)),
     laneForItem: i => i.type, mode: () => 'REF2VA', promptStyle: () => 'simple',
     setStatus: () => {}, continuityContext: () => continuing ? c : null,
     continuityState: () => c, isContinuing: () => continuing,
@@ -136,6 +139,18 @@ test('Director reference updates persist canonical state and portable packs', ()
   const portable = vm.runInNewContext(source.match(/  const PORTABLE_ITEM_KEYS = .*;\n  const toPortableItem = .*;/)[0] + '\ntoPortableItem(item)', { item: state.items[0] });
   assert.equal(portable.forge_instructions, 'Hands only');
   assert.equal(portable.forge_drop, 'clothes');
+});
+
+test('Forge receives only what the Director displays for the mode', () => {
+  // A frame mode's timeline shows its frame slots' pictures; a video and a
+  // picture left over from REF2VA stay on the timeline but hidden.
+  const items = [
+    { id: 'f', type: 'image', value: 'frame.png', slot: 0 },
+    { id: 'x', type: 'image', value: 'extra.png', slot: 3 },
+    { id: 'v', type: 'video', value: 'clip.mp4', slot: 0 },
+  ];
+  const { hook } = directorHook({ items, displayed: all => all.filter(i => i.type === 'image' && i.slot === 0) });
+  assert.deepEqual(hook.references().map(r => r.item.id), ['f']);
 });
 
 test('cleared picture extras stay absent through persistence and a legacy draft round trip', () => {
@@ -342,4 +357,19 @@ test('the who order is optional: "none" reaches the request, unset stays left to
   assert.equal(pick({ forge_kinds: 'character', forge_who: '1,2', forge_who_axis: 'z' }).who_axis, 'z');
   assert.equal(pick({ forge_kinds: 'character', forge_who: '1,2', forge_who_axis: 'sideways' }).who_axis, undefined);
   assert.equal(pick({ forge_who: '1,2', forge_who_axis: 'none' }, 'I2VA').who_axis, 'none');
+});
+
+test('people boxes ride on the item as forge_boxes and reach the request checked', () => {
+  const file = path.join(__dirname, '..', 'js', 'minimax_h3_forge_state.js');
+  const source = fs.readFileSync(file, 'utf8').replace(/^export /gm, '');
+  const { forgeReferences, peopleBoxes, whoFromBoxes } = vm.runInNewContext(source + '\n({ forgeReferences, peopleBoxes, whoFromBoxes })');
+  const boxes = [{ n: 2, box: [0.5, 0, 0.9, 1] }, { n: 1, box: [0.1, 0, 0.4, 1] }];
+  const item = { id: 'p', type: 'image', value: 'p.png', slot: 0, forge_label: 'group-21', forge_boxes: JSON.stringify(boxes) };
+  assert.equal(JSON.stringify(forgeReferences([item], 'REF2VA')[0].boxes), JSON.stringify(boxes));
+  assert.equal(JSON.stringify(forgeReferences([{ ...item, forge_label: undefined }], 'I2VA')[0].boxes), JSON.stringify(boxes));
+  assert.equal(JSON.stringify(whoFromBoxes(boxes)), '[1,2]');
+  // Malformed or out of range: dropped, and no boxes key at all when none are left.
+  assert.equal(peopleBoxes({ forge_boxes: '{oops' }).length, 0);
+  assert.equal(peopleBoxes({ forge_boxes: JSON.stringify([{ n: 1, box: [0, 0, 1.5, 1] }, { n: 1, box: [0, 0, 1, 1] }, { n: 1, box: [0, 0, 0.5, 1] }]) }).length, 1);
+  assert.ok(!('boxes' in forgeReferences([{ ...item, forge_boxes: '[]' }], 'REF2VA')[0]));
 });

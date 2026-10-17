@@ -43,6 +43,17 @@ flowchart LR
     A --> E["Decode + export; publish checkpoint"]
 ```
 
+## Which option to use
+
+| Goal | Use | Cost per run |
+| --- | --- | --- |
+| One growing video, the simplest setup (default) | **Output: Full timeline** with Append & Stage, or with the Segment Prepare/Decode wiring | Decode/upscale/export reprocess the whole timeline, which grows with every continuation |
+| Long chains on limited VRAM/RAM, choosing takes later | **Output: New segment only** with Segment Prepare/Decode (the same wiring also runs Full timeline), then **Join clips → Continuity segments** | Only the new section plus a small context is decoded and exported; the join loads no model |
+| Combine separate videos with plain cuts | **Join clips → Video files** | No model; re-encode, or lossless video copy when the clips match |
+| Combine separate videos with generated bridges | **Join clips → Video files → H3 transitions** | One short H3 sampling run per cut, then a model-free join |
+
+Sampling cost is the same in both output modes; the saving of segment mode is in decode, upscale and export. Wiring for each option: [Wiring](#wiring), [Continuity output](#continuity-output-full-timeline-or-new-segment), [Join exported clips](#join-exported-clips).
+
 ## Two sources, one continuation path
 
 | Source | Preparation | Conditioning |
@@ -152,11 +163,67 @@ Checkpoints live under `output/df_h3_continuity/<session>/<clip_id>`. `latent.sa
 
 Lists/preflight read safetensors headers without materializing video/audio tensors. Missing, malformed or shape-inconsistent checkpoints are excluded; counts remain visible in Advanced. The latest 200 clips are shown plus any older pinned checkpoint. Header checks are not payload checksums.
 
-Video import uses temporary disk-backed RGB and public VAE calls of at most 124 frames. Preflight estimates temporary RGB/PCM disk and reports available space; the importer repeats the check in its actual temporary directory before decoding. The estimate includes 10% plus 64 MiB reserve; each write checks the remaining reserve again. This is not a RAM/VRAM or cumulative-export budget. Queued hash scanning checks cancellation every 4 MiB. PyAV checks cancellation between packets, frames, filter pulls and writes. Its deadlines are cooperative: they cannot interrupt an individual native decoder call. The chunk plan follows native H3's independent 17-frame encoder chunks with the three-token drop applied only at the final boundary. Audio encoding and cumulative latent/decode still scale with total length. Importing arbitrary input does not make hour-long material inexpensive.
+Video import uses temporary disk-backed RGB and public VAE calls of at most 124 frames. Preflight estimates temporary RGB/PCM disk and reports available space; the importer repeats the check in its actual temporary directory before decoding. The estimate includes 10% plus 64 MiB reserve; each write checks the remaining reserve again. This is not a RAM/VRAM or cumulative-export budget. Queued hash scanning checks cancellation every 4 MiB. PyAV checks cancellation between packets, frames, filter pulls and writes. Its deadlines are cooperative: they cannot interrupt an individual native decoder call. The chunk plan follows native H3's independent 17-frame encoder chunks with the three-token drop applied only at the final boundary. Audio encoding and, in **Full timeline** mode, cumulative latent/decode still scale with total length (New segment only bounds decode/export to the new section). Importing arbitrary input does not make hour-long material inexpensive.
 
 Local media is bounded to 3,600 seconds and 33,554,432 pixels per source/canvas frame (maximum edge 32,768). Probe/tail work has a 45-second deadline; queued conversion has a shared 30-minute deadline. Common local video containers and elementary streams are accepted through a demuxer allowlist; nested file/network references and playlists are disabled. Standard right-angle rotation and reflection matrices are supported. Normalize arbitrary-angle sources or audio without presentation timestamps before importing. See [PyAV migration notes](h3_pyav_migration.md) for the tested media contract and remaining validation limits.
 
 No model monkeypatch is installed. Native tail/window/append code remains the MIT-licensed [ttulttul continuation implementation](https://github.com/ttulttul/ComfyUI-Minimax-H3-Continuation), with its license retained in `nodes/h3_continuity/vendor/LICENSE`. Native ComfyUI arbitrary-frame guides are required. The source prefix is exact at the latent level; re-decoding or postprocessing may change prior pixels/audio.
+
+### Continuity output: full timeline or new segment
+
+**Full timeline** remains the default. Existing workflows and schema-1 checkpoints keep their original behavior. For segment exports, choose **Advanced → Output → New segment only** and use this post-sampler path. The same wiring also runs **Full timeline**: there Segment Prepare behaves exactly like Append & Stage and Segment Decode like the core VAE Decode + VAE Decode Audio, so one workflow supports both modes and you only switch the Director setting:
+
+```mermaid
+flowchart LR
+    G["Director Guide"] -->|continuity_context| P["Segment Prepare"]
+    S["Sampler"] -->|sampled| P
+    P -->|render_latent| U["Optional Enhanced Upscale"]
+    P -.->|segment_context| U
+    U -->|LATENT| D["Segment Decode"]
+    P -.->|segment_context| D
+    D -->|images and audio| E["Enhanced Video Combine"]
+    P -->|ticket| X["Publish Export"]
+    E -->|filename| X
+```
+
+Without upscale, connect `Segment Prepare.render_latent` directly to `Segment Decode.latent`. Supply the native H3 video/audio VAEs to Segment Decode. Feed **Segment Prepare.segment_context**, not the Guide's original context, to optional Upscale and Segment Decode. Keep Segment Prepare before spatial upscaling so checkpoints remain at the source canvas.
+
+[Download the post-sampler node template](../examples/H3_Continuity_Segments.json). This is deliberately a wiring fragment, not a complete model-loading/generation workflow: insert it after your existing sampler, connect its sampled latent and Guide context to Segment Prepare, connect the H3 VAEs to Segment Decode, and select New segment only in Director Advanced. The fragment has been restored through the actual graph loader.
+
+![Segment output node wiring](../assets/DaSiWa-H3-Segment-Nodes.png)
+
+| Output | Processed/exported media | Checkpoint storage |
+| --- | --- | --- |
+| Full timeline | Entire cumulative take | Existing complete AV checkpoint |
+| New segment only | Bounded original tail plus new section internally; only the new visible frames/audio exported | First captured take as a root, then immutable new-token deltas with parent links |
+
+Segment mode is opt-in and requires the new nodes; selecting it does not rewrite your graph. The existing Duration, overlap policy, capture switch, source pinning and REF2VA-reference controls retain their meanings. Capturing a new initial take is still opt-in. The first ordinary-video import still encodes the source; later compatible imports and continuation reads use the stored source.
+
+The local render includes original source context for native video/audio decoding, distinct from the hidden sampled overlap. Previous segments are not re-upscaled or re-decoded. Audio uses cumulative sample boundaries and no whole-take loudness normalization in Segment Decode. The implementation checks the validated native H3 decoder layout and refuses incompatible temporal/audio topologies rather than guessing crop positions. Output remains exactly 24 fps; segment publication does not currently accept interpolation, pingpong or downstream time trimming.
+
+Delta checkpoints depend on their entire parent chain: keep the root and all parents when backing up or moving a take. No automatic cleanup, migration or deletion is performed. A full-timeline workflow can materialize a delta chain with a RAM-budget check; this is deliberately more expensive than segment mode. Runtime and host-memory savings are expected from avoiding repeated old sections, but peak VRAM and pretrained seam quality still require representative render measurements.
+
+### Join exported clips
+
+Open **Join clips…** in the Director's Continuity row. The separate dialog does not enlarge the main authoring form or change the pinned source.
+
+- **Continuity segments:** select ready exports in one session, each row is a saved take ("adds" = its new seconds, "ends at" = timeline length, "continues" = the take it extends). **Select chain to here** checks that take plus every earlier take it continues from, in order, replacing the current selection; or check an ordered subset with complete export coverage yourself. Sibling rerolls are alternatives, not successive segments: pick one. Older full-timeline exports supersede covered prefixes instead of being concatenated repeatedly. Verified output- and temp-directory exports retain their own preview location; keep temporary files until assembly completes.
+- **Imported source prefixes:** for the supported 24-fps SDR subset, assembly reads the original input using its recorded hash and recreates the saved contain scaling, leading repeated first frames and aligned silence/audio without a VAE. This prefix is not a fresh VAE reconstruction and can differ from legacy full-timeline pixels. Changed files, stale normalization, incompatible origins or unsupported source timing are rejected. Imported-root preflight streams the normalization under a 45-second guard; it does not allocate a full RGB movie.
+- **Video files:** add uploaded clips, or copy the enabled Director timeline videos with their trims. This is a separate saved selection; it never changes reference slots, Forge roles, enabled media or prompts. Reorder with the up/down buttons, uncheck to skip a clip, or use **Remove** to remove only its montage entry—not the source file. **Start (s)** and **End (s)** (one header for all rows) are source positions, not clip lengths. End shows the full file length once it is read; clearing it again means the file end. Each row reads **Source duration** from the backend, separately from the **Selected** trimmed duration. If metadata cannot be read, the row explicitly says **Duration unavailable** and End stays blank (file end); it never substitutes a guessed time. Reading duration does not validate that the file meets montage format requirements; Join preflight remains authoritative.
+- **Join only — no AI:** preflight shows duration and processing mode, then requires confirmation before queueing. The isolated job contains only **MiniMaxH3 • Join Clips**, with no model, sampler, upscaler or VAE.
+- **Current media support:** common-size, matching-color-property, square-pixel, nonrotated, 24-fps CFR, 8-bit `yuv420p` SDR video. Trims snap to the nearest output frame. Incompatible canvas/FPS/HDR/VFR sources are rejected; normalize them separately instead of relying on a silent conversion.
+- **Encoding:** by default the join re-encodes video to H.264 and audio to stereo AAC at 48 kHz. It avoids new AI rendering, **not** video recompression. Audio gaps/silent clips are aligned to the selected video interval.
+- **Copy video without re-encoding when possible** (checkbox under the output name, off by default): copies the video packets losslessly into the joined MP4 and re-encodes only the audio, once, so the seams stay gap- and click-free. This is much faster and keeps the original quality. It needs every clip to use the same codec (H.264, HEVC, AV1 or VP9) and the same encoder settings, which is the normal case for takes from one workflow with unchanged Video Combine settings, and every cut must fall on a keyframe: untrimmed clips and continuity segments normally do, custom Start/End trims usually do not. The confirmation step says *copy* or names the clip that prevents it (for example a different codec or a trim between keyframes); then it re-encodes as usual. If copying fails while joining, the job falls back to re-encoding automatically and reports why. Imported start videos are always re-encoded because they need normalization.
+- **H3 transitions (Video files):** tick **Generate an H3 transition between each pair of clips**. For every cut, the dialog runs this Director's own Guide, model and sampler once more: the **Context per side** frames at the end of the earlier clip and at the start of the next clip become native H3 video+audio guides at both ends of a short window, and only the generated **Transition length** in between is saved under `input/h3_transitions/` and inserted. Both clips keep all their own frames up to their trims (the final join re-encodes them as usual), and the montage gets longer by one transition per cut; trim the clip edges if the bridge should replace part of them. **Transition description** is optional text for what happens in the bridge. After all renders, the usual model-free join runs once.
+  - Requires the Director to be wired Director → Director Guide (with H3 video and audio VAE) → exactly one sampler that takes the Guide's latent. Mode, model and references come from the Director; Image Inpaint is not supported. The window is rendered on the clips' own framing (rounded to 32 pixels, capped at H3's 1344 × 768 pixel budget) and scaled back to the clip canvas, so the Director's width/height does not matter here.
+  - Each cut costs one normal H3 sampling run of `2 × context + transition` frames (73 frames ≈ 3 s with the defaults). Every clip must be at least as long as the context. Closing the dialog stops monitoring only; queued renders continue. Rendered bridges stay in `input/h3_transitions/` (also after a failed join) and can be reused as ordinary rows or deleted.
+  - The seam is as good as the model's adherence to the guides. Check results; a bridge cannot repair clips that do not plausibly connect.
+
+Closing the dialog stops monitoring, not a submitted job. Use ComfyUI queue controls for cancellation. Sources and previously completed exports are never overwritten. Missing export files are distinguished from unavailable latent checkpoints; preflight validates the authoritative backend files before queueing.
+
+The **MiniMaxH3 • Join Clips** output node is also usable directly in API mode. Its `assembly_data` is a JSON object with `version: 1`, ordered `rows`, `repair_transitions: false`, `audio_policy: "preserve"` and optional `copy_video` (boolean, default `false`; see above). A media row is `{"kind":"media","filename":"take.mp4","trim_start":0,"trim_end":null}` relative to ComfyUI input. A checkpoint row is `{"kind":"checkpoint","session":"your-session","clip_id":"your-clip-id"}`; do not mix checkpoint and independent-media rows. At most 100 clips and one hour total are accepted. `filename_prefix` uses 1–80 letters, digits, underscores or hyphens; each output gets a fresh filename. Arbitrary absolute media paths, network URLs and path escapes are refused.
+
+For transitions in API mode, replace the Director Guide with **MiniMaxH3 • Transition Guide** (same `clip`, `vae`, `guide`, `audio_vae` inputs plus `transition_data`), sample its `latent` with your usual sampler, and feed the result, both VAEs and its `transition` output to **MiniMaxH3 • Transition Render**. `transition_data` is `{"version":1,"rows":[clipA,clipB],"context_frames":22,"transition_frames":29,"prompt":""}` with two media rows as above; context is 5, 22, 39 … frames and the transition 12, 29, 46 … frames so the window stays on the H3 grid. Render returns the bridge as `h3_transitions/<name>.mp4` relative to ComfyUI input, ready for a Join Clips row between the two clips.
 
 ## Maintainer validation
 

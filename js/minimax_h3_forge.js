@@ -7,7 +7,7 @@
 // writing the result back.
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { forgeReferences, labelRole, refPromptFields, referenceSnapshot, referenceTags } from "./minimax_h3_forge_state.js";
+import { forgeReferences, labelRole, refPromptFields, referenceSnapshot, referenceTags, whoFromBoxes } from "./minimax_h3_forge_state.js";
 
 // Server addresses live in ComfyUI Settings, never in the workflow, so a
 // downloaded workflow cannot point this machine at a server of its choosing.
@@ -87,6 +87,11 @@ const axisFrom = (stored, who) => stored === "none" ? "" : stored === "y" || sto
 const axisTo = (axis, who) => who.length < 2 || axis === "x" ? "" : axis || "none";
 const AXIS_BUTTONS = [["x", "left → right"], ["y", "top → bottom"], ["z", "front → back"]];
 const AXIS_TITLE = "Optional: where each one stands, in the order tapped. Tap the picked order again to turn it off.";
+const WHO_TITLE = "Who is in it. Pictures with the same Character number are one character. With two or more, the order below can say where each one stands.";
+// Who buttons: six to start, one more each time the highest is in use, up to
+// the 32 characters the node allows, so the row stays short until it is needed.
+const WHO_SHOWN = 6, WHO_MAX = 32;
+const whoShown = (pictures, used) => Math.max(Math.min(WHO_MAX, Math.max(WHO_SHOWN, pictures, Math.max(0, ...used) + 1)), ...used);
 const INSTRUCTIONS_HINT = {
   pose: "Pose only; identity, clothes and background stay unchanged. Add details if needed.",
   custom: "Describe what to use from this image (required).",
@@ -127,7 +132,7 @@ function installStyles() {
   .ds-h3-modebar .ds-h3-forge-btn,.ds-h3-forge-btn{background:rgba(151,91,255,.14)!important;color:#e6d9ff!important;border-color:rgba(177,128,255,.7)!important}
   .ds-h3-modebar .ds-h3-forge-btn:hover,.ds-h3-forge-btn:hover{box-shadow:0 0 10px rgba(151,91,255,.6)}
   .ds-forge-overlay{position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}
-  .ds-forge{width:min(760px,94vw);max-height:90vh;overflow:auto;background:#111820;color:#e5eef4;border:1px solid #40515e;border-radius:8px;padding:14px;font:13px system-ui,sans-serif;display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 40px rgba(0,0,0,.6)}
+  .ds-forge{width:min(1520px,96vw);max-height:92vh;overflow:auto;background:#111820;color:#e5eef4;border:1px solid #40515e;border-radius:8px;padding:14px;font:13px system-ui,sans-serif;display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 40px rgba(0,0,0,.6)}
   .ds-forge h3{margin:0;font-size:15px;display:flex;justify-content:space-between;align-items:center}
   .ds-forge label{color:#9fb3c2;font-weight:600;font-size:12px}
   .ds-forge textarea,.ds-forge select,.ds-forge input[type=text]{width:100%;box-sizing:border-box;background:#0d1217;color:#e5eef4;border:1px solid #40515e;border-radius:4px;padding:7px;font:inherit}
@@ -165,6 +170,35 @@ function installStyles() {
   .ds-forge .history button{text-align:left;display:flex;flex-direction:column;gap:3px;min-width:0}
   .ds-forge .history button.selected{border-color:#b180ff;background:rgba(151,91,255,.18)}
   .ds-forge .history .excerpt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#9fb3c2;font-size:11px}
+  .ds-forge .people{grid-column:1/-1;font-size:12px}
+  .ds-forge .people summary{cursor:pointer;color:#9fb3c2;font-size:11px}
+  .ds-forge .people-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+  .ds-forge .people-tools button{padding:3px 9px;font-size:11px}
+  .ds-forge .people-tools .muted{flex:1 1 240px}
+  .ds-forge .people-stage{position:relative;display:inline-block;line-height:0;user-select:none;touch-action:none;max-width:100%}
+  .ds-forge .people-stage img{display:block;max-width:100%;max-height:360px;width:auto;height:auto;object-fit:contain;border-radius:3px}
+  .ds-forge .people-box{position:absolute;box-sizing:border-box;border:2px solid #b180ff;background:rgba(151,91,255,.10);cursor:move;line-height:normal}
+  .ds-forge .people-box.active{border-color:#f3c67a;z-index:2}
+  .ds-forge .people-tag{position:absolute;top:-1px;left:-1px;max-width:max-content;background:#b180ff;color:#0d1217;font-size:10px;font-weight:600;padding:1px 4px;border-radius:0 0 3px 0;white-space:nowrap}
+  .ds-forge .people-box.active .people-tag{background:#f3c67a}
+  .ds-forge .people-tag select{position:absolute;inset:0;opacity:0;width:100%;height:100%;padding:0;cursor:pointer}
+  .ds-forge .cast{display:flex;flex-direction:column;gap:6px}
+  .ds-forge .cast-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:6px}
+  .ds-forge .cast-card{display:grid;grid-template-columns:72px 1fr;gap:8px;align-items:start;border:1px solid #344452;border-radius:6px;padding:6px;transition:box-shadow .3s}
+  .ds-forge .cast-card.flash{box-shadow:0 0 0 2px #f3c67a}
+  .ds-forge .cast-card[data-state=error]{border-color:#ff8a8a}
+  .ds-forge .cast-card[data-state=stale]{border-color:#f3c67a}
+  .ds-forge .cast-thumb{width:72px;height:96px;display:flex;align-items:center;justify-content:center;background:#090d11;border-radius:4px;overflow:hidden}
+  .ds-forge .cast-thumb img{max-width:100%;max-height:100%}
+  .ds-forge .cast-body{display:flex;flex-direction:column;gap:4px;min-width:0}
+  .ds-forge .cast-top{display:flex;gap:8px;align-items:baseline}
+  .ds-forge .cast-name{font-weight:600}
+  .ds-forge .cast-status{color:#8fa3b2;font-size:11px;flex:1}
+  .ds-forge .cast-card[data-state=error] .cast-status{color:#ff8a8a}
+  .ds-forge .cast-card[data-state=stale] .cast-status{color:#f3c67a}
+  .ds-forge .cast-card textarea{min-height:64px;font-size:12px}
+  .ds-forge .cast-count{color:#8fa3b2;font-size:10px;text-align:right}
+  .ds-forge .people-resize{position:absolute;right:-5px;bottom:-5px;width:12px;height:12px;background:#b180ff;border-radius:2px;cursor:nwse-resize}
   `;
   document.head.append(style);
 }
@@ -175,6 +209,21 @@ const BASE_ROLE = { I2VA: "first frame", FL2VA: "first / last frame", L2VA: "las
 
 function referencesFor(hook, node) {
   return hook.references?.() || forgeReferences(hook.items(), hook.mode(), node.properties?.[GROUPS_KEY]);
+}
+
+function savedContextMatches(saved, current) {
+  if (!saved || saved === current) return true;
+  try {
+    const withoutPrompt = key => {
+      const context = JSON.parse(key);
+      if (!Array.isArray(context) || context.length !== 12) return null;
+      context[3] = null; context[11] = null;
+      if (context[2]) { const { current_prompt, ...source } = context[2]; context[2] = source; }
+      return JSON.stringify(context);
+    };
+    const previous = withoutPrompt(saved);
+    return previous !== null && previous === withoutPrompt(current);
+  } catch { return false; }
 }
 
 async function open(node) {
@@ -193,9 +242,17 @@ async function open(node) {
   const box = el("div", { className: "ds-forge" });
   overlay.append(box);
   // A run in flight, so Cancel and closing the pop-out can stop it.
-  let running = null, closed = false, loadingModels = true, statusTimer = null;
+  let running = null, closed = false, loadingModels = true, statusTimer = null, draftWaiting = false;
   const cancelRun = () => { clearInterval(statusTimer); statusTimer = null; if (running) { const id = running; running = null; api.fetchApi("/dasiwa/h3/forge/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request_id: id }) }).catch(() => {}); } };
-  const close = () => { if (closed) return; closed = true; cancelRun(); overlay.remove(); document.removeEventListener("keydown", onKey); openDialogs.delete(node); };
+  // Set once a Find people or Cast read has run: closing then unloads the model they kept warm.
+  let warmed = false, castRequest = null, peopleRequest = null;
+  const close = () => {
+    if (closed) return; closed = true; cancelRun();
+    if (castRequest) api.fetchApi("/dasiwa/h3/forge/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request_id: castRequest }) }).catch(() => {});
+    if (peopleRequest) api.fetchApi("/dasiwa/h3/forge/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request_id: peopleRequest }) }).catch(() => {});
+    if (warmed) api.fetchApi("/dasiwa/h3/forge/release", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+    overlay.remove(); document.removeEventListener("keydown", onKey); openDialogs.delete(node);
+  };
   openDialogs.set(node, close);
   const onKey = e => { if (e.key === "Escape") close(); };
   document.addEventListener("keydown", onKey);
@@ -216,13 +273,444 @@ async function open(node) {
     if (hook.contextKey?.() !== openedKey) return;
     if (ref.item && hook.updateReference?.(ref.item.id, patch) !== false) {
       for (const [key, value] of Object.entries(patch)) {
-        if (["forge_kinds", "forge_who", "forge_who_axis"].includes(key) && value === "") delete ref.item[key];
+        if (["forge_kinds", "forge_who", "forge_who_axis", "forge_boxes"].includes(key) && value === "") delete ref.item[key];
         else ref.item[key] = value;
       }
       openedKey = hook.contextKey?.();
     }
   };
+  // Set once the controls exist: a change to a picture's boxes drops the draft.
+  let refsChanged = () => {};
+
+  // ── People boxes (PromptForge's, 13 Oct 2026; nodes/h3_people.py) ──
+  // A box round each character on the picture itself. Find people asks the
+  // model picked below to box everyone; Add character drops one to drag over
+  // someone. Either way every box moves, resizes from its corner and
+  // renumbers, so a wrong guess is one drag to fix. With boxes on a picture,
+  // they say who is in it and where each one stands, left to right, so the
+  // Who buttons and the order step aside.
+  const BOX_MIN = 0.04;
+  const clamp01 = v => Math.min(1, Math.max(0, v));
+  const usedNumbers = () => refs.flatMap(r => r.kind === "image" ? (Array.isArray(r.boxes) && r.boxes.length ? r.boxes.map(b => b.n) : whoOf(r)) : []);
+  function peopleEditor(ref, name, onBoxes) {
+    let boxes = Array.isArray(ref.boxes) ? ref.boxes.map(b => ({ n: b.n, box: [...b.box] })) : [];
+    let active = null;
+    const summary = el("summary");
+    const wrap = el("details", { className: "people" }, summary);
+    // Open from the start, as PromptForge shows the picture with its boxes:
+    // folded away, Find people and the boxes were easy to miss.
+    wrap.open = true;
+    const note = el("span", { className: "muted" });
+    const findBtn = el("button", { type: "button", textContent: "Find people", title: "The model picked below boxes everyone in this picture. It needs to see pictures and answer with boxes (Qwen-VL models do)." });
+    const addBtn = el("button", { type: "button", textContent: "Add character", title: "Drop a box to drag over someone." });
+    const clearBtn = el("button", { type: "button", textContent: "Clear boxes" });
+    // Read everyone in this picture again from the boxes as they are; Find
+    // people boxes the picture afresh (PromptForge, 14 Oct 2026).
+    const scanBtn = el("button", { type: "button", textContent: "Scan people", title: "Read everyone in this picture again for their Cast cards, from their boxes as they are. Cards you edited are read again too." });
+    const img = el("img", { src: viewUrl(ref.path), alt: "", draggable: false });
+    const stage = el("div", { className: "people-stage" }, img);
+    wrap.append(el("div", { className: "people-tools" }, findBtn, addBtn, clearBtn, scanBtn, note), stage);
+    const busy = () => running || loadingModels || peopleRequest;
+    const commit = next => {
+      boxes = next.map(b => ({ n: b.n, box: b.box.map(v => Number(clamp01(v).toFixed(4))) }));
+      if (boxes.length) ref.boxes = boxes; else delete ref.boxes;
+      persistReference(ref, { forge_boxes: boxes.length ? JSON.stringify(boxes) : "" });
+      onBoxes(boxes);
+      paint();
+      refsChanged();
+    };
+    const place = (node, [x1, y1, x2, y2]) => Object.assign(node.style, { left: `${x1 * 100}%`, top: `${y1 * 100}%`, width: `${(x2 - x1) * 100}%`, height: `${(y2 - y1) * 100}%` });
+    function boxEl(b, offered, full) {
+      const node = el("div", { className: `people-box${b.n === active ? " active" : ""}` });
+      node.dataset.n = String(b.n);
+      place(node, b.box);
+      // A plain tag sized to its text with the picker laid over it unseen: a
+      // <select> is as wide as its longest option, and ran past narrow boxes.
+      const tag = el("span", { className: "people-tag", textContent: full ? `Character ${b.n}` : String(b.n) });
+      const pick = el("select", { title: `Character ${b.n}: pick another number, or remove the box` });
+      pick.setAttribute("aria-label", `${name}: which character this box is (Character ${b.n})`);
+      for (let n = 1; n <= Math.max(offered, b.n); n += 1) pick.append(el("option", { value: String(n), textContent: `Character ${n}` }));
+      pick.append(el("option", { value: "remove", textContent: "Remove box" }));
+      pick.value = String(b.n);
+      pick.addEventListener("pointerdown", e => e.stopPropagation());
+      pick.addEventListener("change", () => {
+        if (busy()) { pick.value = String(b.n); return; }
+        if (pick.value === "remove") return commit(boxes.filter(x => x.n !== b.n));
+        // Picking a number another box has swaps the two.
+        const to = Number(pick.value);
+        active = to;
+        swapCards(ref, b.n, to);
+        commit(boxes.map(x => x.n === b.n ? { ...x, n: to } : x.n === to ? { ...x, n: b.n } : x));
+      });
+      tag.append(pick);
+      const handle = el("span", { className: "people-resize" });
+      node.append(tag, handle);
+      node.addEventListener("pointerdown", e => drag(e, node, b, e.target === handle ? "resize" : "move"));
+      return node;
+    }
+    // Move a box, or resize it from its corner; saved when the pointer lets go.
+    function drag(e, node, b, how) {
+      if (e.button !== 0 || busy()) return;
+      e.preventDefault();
+      active = b.n;
+      for (const x of stage.querySelectorAll(".people-box")) x.classList.toggle("active", Number(x.dataset.n) === active);
+      const rect = stage.getBoundingClientRect();
+      const [x1, y1, x2, y2] = b.box, sx = e.clientX, sy = e.clientY;
+      let next = b.box;
+      node.setPointerCapture(e.pointerId);
+      const move = ev => {
+        const dx = (ev.clientX - sx) / rect.width, dy = (ev.clientY - sy) / rect.height;
+        if (how === "move") {
+          const ox = Math.min(1 - x2, Math.max(-x1, dx)), oy = Math.min(1 - y2, Math.max(-y1, dy));
+          next = [x1 + ox, y1 + oy, x2 + ox, y2 + oy];
+        } else next = [x1, y1, Math.max(x1 + BOX_MIN, clamp01(x2 + dx)), Math.max(y1 + BOX_MIN, clamp01(y2 + dy))];
+        place(node, next);
+      };
+      const up = () => {
+        node.removeEventListener("pointermove", move); node.removeEventListener("pointerup", up); node.removeEventListener("pointercancel", up);
+        if (next !== b.box) commit(boxes.map(x => x.n === b.n ? { ...x, box: next } : x));
+        else focusCard(b.n);
+      };
+      node.addEventListener("pointermove", move); node.addEventListener("pointerup", up); node.addEventListener("pointercancel", up);
+    }
+    function paint() {
+      summary.textContent = boxes.length ? `People boxes (${boxes.length}): who is in it, left to right` : "People boxes: box each character instead of tapping numbers";
+      clearBtn.hidden = !boxes.length;
+      scanBtn.hidden = !castOn || !peopleIn(ref).length;
+      for (const x of stage.querySelectorAll(".people-box")) x.remove();
+      if (!boxes.some(b => b.n === active)) active = null;
+      const offered = whoShown(refs.filter(r => r.kind === "image").length, usedNumbers());
+      const width = img.getBoundingClientRect().width || 0;
+      // Under 84 px wide a box shows its number alone, so neighbours' labels do not collide.
+      for (const b of boxes) stage.append(boxEl(b, offered, !width || width * (b.box[2] - b.box[0]) >= 84));
+    }
+    img.addEventListener("load", paint);
+    wrap.addEventListener("toggle", paint);
+    addBtn.onclick = () => {
+      if (busy()) return;
+      const taken = new Set(boxes.map(b => b.n));
+      let n = 1; while (taken.has(n) && n < WHO_MAX) n += 1;
+      if (taken.has(n)) return;
+      const off = (boxes.length % 5) * 0.06;
+      active = n;
+      commit([...boxes, { n, box: [0.3 + off, 0.15, 0.6 + off, 0.95].map(clamp01) }]);
+    };
+    clearBtn.onclick = () => { if (!busy()) { active = null; commit([]); } };
+    findBtn.onclick = async () => {
+      if (busy()) return;
+      const model = modelSel.value;
+      if (!model) { note.textContent = "Pick a model first."; return; }
+      const snapshot = () => JSON.stringify([ref.path, kindsOf(ref), boxes, ref.instructions, ref.keep, ref.drop, hook.contextKey?.()]);
+      const before = snapshot();
+      const requestId = `people-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      peopleRequest = requestId;
+      const cardBefore = JSON.stringify(savedCards());
+      findBtn.disabled = true;
+      // The server runs one model call at a time: wait for a card being read,
+      // and hold the card queue until the boxes are back.
+      if (castBusy) note.textContent = "Waiting for the Cast card being read…";
+      await castQuiet(false);
+      note.textContent = `Looking for people with ${modelSel.selectedOptions[0]?.textContent || model}…`;
+      try {
+        if (closed) return;
+        warmed = true;
+        const res = await api.fetchApi("/dasiwa/h3/forge/people", { timeoutMs: null, method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ request_id: requestId, model, settings: forgeSettings(), path: ref.path, keep_warm: castOn }) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || res.statusText);
+        if (closed || snapshot() !== before || modelSel.value !== model) return;
+        if (!data.people.length) { note.textContent = "Nobody was found: this model may not give boxes. Use Add character to box them yourself."; return; }
+        // The numbers already on this picture carry over, left to right, when
+        // the count matches; otherwise Character 1, 2, 3... left to right.
+        const had = boxes.length ? whoFromBoxes(boxes) : whoOf(ref);
+        const numbers = had.length === data.people.length ? had : data.people.map((_, i) => i + 1);
+        active = null;
+        warmed = true;
+        // Find people again is how a card is read again: everyone it boxes is
+        // read fresh, cards the person edited included (PromptForge, 14 Oct 2026).
+        if (JSON.stringify(savedCards()) === cardBefore) for (const n of numbers) { const l = liveOf(n); l.force = true; l.failedSig = null; }
+        commit(data.people.map((p, i) => ({ n: numbers[i], box: p.box })));
+        note.textContent = `Found ${data.people.length} ${data.people.length === 1 ? "person" : "people"} in ${data.seconds}s${data.unloaded ? "" : " (model still loaded)"}. Drag, resize or renumber any box that is off.`;
+      } catch (err) {
+        note.textContent = err.message;
+      } finally {
+        if (peopleRequest === requestId) peopleRequest = null;
+        findBtn.disabled = false;
+        castResume();
+      }
+    };
+    scanBtn.onclick = () => {
+      if (busy()) return;
+      for (const n of peopleIn(ref)) { const l = liveOf(n); l.force = true; l.failedSig = null; }
+      renderCast();
+      clearTimeout(castTimer);
+      runCastQueue();
+    };
+    paint();
+    return { element: wrap, boxes: () => boxes, clear: () => { if (boxes.length) commit([]); } };
+  }
+
   let includeReferences = null;
+  // ── The Cast list (PromptForge's, 13-14 Oct 2026; nodes/h3_cast.py) ──
+  // One card per character in the pictures: a thumbnail from their box, and
+  // what they look like, read from all their pictures and editable. The text
+  // is used at Generate as written; an empty card is drafted as before. A card
+  // the person never touched is read again when their pictures or box change;
+  // one they edited is only marked out of date, never overwritten. Saved with
+  // the node (properties.dasiwaH3ForgeCast), so a shared workflow carries them.
+  const CAST_KEY = "dasiwaH3ForgeCast", CAST_MAX = 600;
+  const castOn = !continuity && refs.length > 0 && (mode === "REF2VA" ? refs.some(r => r.kind === "image" && r.easy_role) : !!BASE_ROLE[mode]);
+  const live = new Map();
+  let castTimer = null, castBusy = false, castHeld = 0, castNoVision = false;
+  // Find people and Generate wait for a card being read and hold the queue
+  // while they run: the server does one model call at a time, and refused a
+  // Find people pressed during a read ("Another Forge analysis is running").
+  async function castQuiet(waitPeople = true) {
+    castHeld += 1;
+    clearTimeout(castTimer);
+    while ((castBusy || (waitPeople && peopleRequest)) && !closed) await new Promise(r => setTimeout(r, 200));
+  }
+  function castResume() {
+    castHeld = Math.max(0, castHeld - 1);
+    if (!castHeld) renderCast();
+  }
+  const castEls = new Map();
+  const castCards = el("div", { className: "cast-cards" });
+  const autoCast = el("input", { type: "checkbox", checked: prefs.auto_cast !== false });
+  const castNotice = el("span", { className: "muted" });
+  autoCast.addEventListener("change", () => { remember({ auto_cast: autoCast.checked }); renderCast(); });
+  const castWrap = el("div", { className: "field cast", hidden: true }, el("label", { textContent: "Cast and scene" }),
+    el("span", { className: "muted", textContent: "One card per character, and one for the place, the style and each pose, read from their pictures (a character from their box, where they have one) with the model picked below. Edit a card and it is used as written. An empty card is drafted as before." }),
+    el("label", { title: "Automatically read empty or unchanged cards with the selected vision model. This sends pictures independently of the draft's vision checkbox. Turn off to use manual scans or descriptions only." }, autoCast, " Read Cast automatically"), castNotice,
+    castCards);
+  // Card keys: a character's number, or "place", "style" and "pose:<item id>"
+  // (a pose belongs to its picture, which keeps its id when pictures move).
+  const SCENE_LABEL = { place: "The place", style: "The style" };
+  const imagesOf = () => refs.filter(r => r.kind === "image");
+  const pictureNumber = r => imagesOf().indexOf(r) + 1;
+  const isScene = key => typeof key === "string";
+  function savedCards() { const c = node.properties?.[CAST_KEY]; return c && typeof c === "object" && !Array.isArray(c) ? c : {}; }
+  function cardOf(key) { const c = savedCards()[key]; return { text: typeof c?.text === "string" ? c.text.slice(0, CAST_MAX) : "", sig: typeof c?.sig === "string" ? c.sig : null, edited: !!c?.edited }; }
+  function saveCard(key, patch) {
+    const next = { ...cardOf(key), ...patch };
+    const all = { ...savedCards() };
+    if (!next.text && !next.edited) delete all[key]; else all[key] = next;
+    node.properties ||= {};
+    if (Object.keys(all).length) node.properties[CAST_KEY] = all; else delete node.properties[CAST_KEY];
+    node.graph?.setDirtyCanvas(true, true);
+  }
+  function liveOf(key) { if (!live.has(key)) live.set(key, { reading: false, error: null, failedSig: null, force: false, typedDuring: false }); return live.get(key); }
+  // Who is in a picture: its boxes, else its Who buttons (or its label).
+  function peopleIn(r) { return Array.isArray(r.boxes) && r.boxes.length ? whoFromBoxes(r.boxes) : mode === "REF2VA" ? whoOf(r) : Array.isArray(r.who) ? r.who : []; }
+  // Pictures that show people: characters and frames, never a Pose or Custom one.
+  function castRefs(n = null) {
+    return refs.filter(r => r.kind === "image" && r.path && !["pose", "custom"].includes(kindsOf(r)[0])
+      && (mode !== "REF2VA" || kindsOf(r).some(k => k === "character" || k.endsWith("-frame")))
+      && (n == null || peopleIn(r).includes(n)));
+  }
+  function castNumbers() { return castOn ? [...new Set(castRefs().flatMap(peopleIn))].sort((a, b) => a - b) : []; }
+  // Every card in order: the characters, then the place, the style and each pose (labelled REF2VA only).
+  function castKeys() {
+    if (!castOn) return [];
+    const keys = castNumbers();
+    if (mode !== "REF2VA") return keys;
+    const shown = imagesOf().filter(r => r.path);
+    for (const kind of ["place", "style"]) if (shown.some(r => kindsOf(r)[0] !== "pose" && kindsOf(r).includes(kind))) keys.push(kind);
+    for (const r of shown) if (kindsOf(r)[0] === "pose" && r.item?.id) keys.push(`pose:${r.item.id}`);
+    return keys;
+  }
+  // The pictures a card is read from.
+  function cardRefs(key) {
+    if (!isScene(key)) return castRefs(key);
+    if (key.startsWith("pose:")) return imagesOf().filter(r => r.path && r.item?.id === key.slice(5) && kindsOf(r)[0] === "pose");
+    return imagesOf().filter(r => r.path && kindsOf(r)[0] !== "pose" && kindsOf(r).includes(key));
+  }
+  function cardLabel(key) {
+    if (!isScene(key)) return `Character ${key}`;
+    if (key.startsWith("pose:")) { const r = cardRefs(key)[0]; return `Pose (Picture ${r ? pictureNumber(r) : "?"})`; }
+    return SCENE_LABEL[key];
+  }
+  // Everything the reader is told for a card, so a change shows as out of
+  // date. Not the frame kinds: a mode switch is not a change to how they look.
+  function castSig(key) {
+    const idea = [brief.value.trim(), shots.value, shotRows()];
+    if (isScene(key)) return JSON.stringify([idea, cardRefs(key).map(r => [r.path, kindsOf(r).join(","), key.startsWith("pose:") ? peopleIn(r).length : 0, r.instructions || "", r.keep || "", r.drop || ""])]);
+    const n = key;
+    return JSON.stringify([idea, castRefs(n).map(r => [r.path, kindsOf(r).filter(k => !k.endsWith("-frame")).join(","), (r.boxes || []).find(b => b.n === n)?.box ?? null,
+      peopleIn(r).indexOf(n), peopleIn(r).length, r.who_axis ?? "", r.instructions || "", r.keep || "", r.drop || ""])]);
+  }
+  function needsRead(key) {
+    const e = cardOf(key), l = liveOf(key), sig = castSig(key);
+    if (l.reading || !cardRefs(key).length) return false;
+    if (l.force) return true;
+    if (!autoCast.checked || castNoVision) return false;
+    if (e.edited || l.failedSig === sig) return false;
+    return !e.text || e.sig !== sig;
+  }
+  function renderCast() {
+    if (closed) return;
+    const keys = castKeys();
+    castWrap.hidden = !keys.length;
+    for (const [key, card] of castEls) if (!keys.includes(key)) { card.remove(); castEls.delete(key); }
+    keys.forEach((key, i) => {
+      const card = castEls.get(key) ?? castCardEl(key);
+      if (castCards.children[i] !== card) castCards.insertBefore(card, castCards.children[i] ?? null);
+      paintCard(key);
+    });
+    clearTimeout(castTimer);
+    if (keys.some(needsRead)) castTimer = setTimeout(runCastQueue, 1500);
+  }
+  async function runCastQueue() {
+    if (castBusy || castHeld || running || loadingModels || closed || !modelSel.value) return;
+    const key = castKeys().find(needsRead);
+    if (key == null) return;
+    castBusy = true;
+    try { await readCard(key, liveOf(key).force); } finally { castBusy = false; }
+    if (closed) return;
+    renderCast();
+    // The wait is for the person to stop changing things, not between reads.
+    if (castKeys().some(needsRead)) { clearTimeout(castTimer); runCastQueue(); }
+  }
+  // Read a picture's cards again: everyone in it, or its place, style or pose.
+  function scanCards(keys) {
+    for (const key of keys) { const l = liveOf(key); l.force = true; l.failedSig = null; }
+    renderCast();
+    clearTimeout(castTimer);
+    runCastQueue();
+  }
+  function keysOfPicture(r) {
+    if (kindsOf(r)[0] === "pose") return r.item?.id ? [`pose:${r.item.id}`] : [];
+    return [...peopleIn(r), ...["place", "style"].filter(k => kindsOf(r).includes(k))];
+  }
+  // What the draft and the reader call a card: "2", "place", "style", "pose@3".
+  function requestKey(key) {
+    if (!isScene(key)) return String(key);
+    if (key.startsWith("pose:")) { const r = cardRefs(key)[0]; return r ? `pose@${pictureNumber(r)}` : null; }
+    return key;
+  }
+  async function readCard(key, redo) {
+    const l = liveOf(key), sig = castSig(key), readingModel = modelSel.value;
+    Object.assign(l, { reading: true, typedDuring: false, error: null });
+    paintCard(key);
+    const requestId = `cast-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    castRequest = requestId;
+    warmed = true;
+    const which = isScene(key) ? { subject: requestKey(key) } : { character: key };
+    try {
+      const res = await api.fetchApi("/dasiwa/h3/forge/cast", { timeoutMs: null, method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ request_id: requestId, model: modelSel.value, settings: forgeSettings(), mode, brief: brief.value, shots: shots.value,
+          shot_briefs: shotRows(), references: refs.map(({ item, ...r }) => r), ...which, redo: !!redo, keep_warm: true }) });
+      const data = await res.json();
+      warmed = true;
+      if (!res.ok && data.error === "no_vision") { castNoVision = true; castNotice.textContent = data.message; }
+      if (!res.ok) throw new Error(data.message || res.statusText);
+      // Typed into while it was being read: what they typed stays.
+      if (!l.typedDuring && !closed && live.get(key) === l && castKeys().includes(key) && castSig(key) === sig && modelSel.value === readingModel) { saveCard(key, { text: String(data.text || "").slice(0, CAST_MAX), edited: false, sig }); refsChanged(); }
+      l.failedSig = null;
+    } catch (err) {
+      l.error = err.message;
+      l.failedSig = sig;
+    } finally {
+      if (castRequest === requestId) castRequest = null;
+      Object.assign(l, { reading: false, force: false, typedDuring: false });
+      paintCard(key);
+    }
+  }
+  const PLACEHOLDER = {
+    character: "What they look like: hair, eyes, build, clothes. Read from their pictures, or write it yourself.",
+    place: "The setting: where it is, its landmarks, the light and the time of day.",
+    style: "The medium (photo, semi-real, anime, oil painting…), then the linework, shading and colours.",
+    pose: "The pose only: the stance, where the arms and legs are, the gesture, which way they face. Looks and clothes are left out.",
+  };
+  const kindOfKey = key => !isScene(key) ? "character" : key.startsWith("pose:") ? "pose" : key;
+  function castCardEl(key) {
+    const img = el("img", { alt: "" });
+    const text = el("textarea", { rows: 3, maxLength: CAST_MAX, placeholder: PLACEHOLDER[kindOfKey(key)] });
+    text.setAttribute("aria-label", `${cardLabel(key)}: description`);
+    text.addEventListener("input", () => {
+      const l = liveOf(key);
+      // What they type wins over a read on its way, and over a Find people still waiting.
+      l.force = false; l.error = null;
+      if (l.reading) l.typedDuring = true;
+      saveCard(key, { text: text.value, edited: true, sig: castSig(key) });
+      paintCard(key);
+      refsChanged();
+    });
+    const card = el("div", { className: "cast-card" }, el("div", { className: "cast-thumb" }, img),
+      el("div", { className: "cast-body" }, el("div", { className: "cast-top" }, el("span", { className: "cast-name" }), el("span", { className: "cast-status" })),
+        text, el("span", { className: "cast-count" })));
+    card.dataset.n = String(key);
+    castEls.set(key, card);
+    return card;
+  }
+  function paintCard(key) {
+    const card = castEls.get(key);
+    if (!card) return;
+    const e = cardOf(key), l = liveOf(key);
+    card.querySelector(".cast-name").textContent = cardLabel(key);
+    const text = card.querySelector("textarea");
+    if (document.activeElement !== text && text.value !== e.text) text.value = e.text;
+    text.disabled = !!running || draftWaiting;
+    card.querySelector(".cast-count").textContent = `${e.text.length}/${CAST_MAX}`;
+    const stale = !!e.text && e.sig !== castSig(key);
+    card.dataset.state = l.reading ? "reading" : l.error ? "error" : stale && e.edited ? "stale" : "";
+    const scene = isScene(key);
+    card.querySelector(".cast-status").textContent = l.reading ? (scene ? "Reading the picture…" : "Reading their pictures…")
+      : l.error ? l.error
+        : stale && e.edited ? (scene ? "Out of date: its picture or notes changed. Your text is used as it is; Scan picture reads it again."
+          : "Out of date: their pictures or box changed. Your text is used as it is; Scan people on their picture reads them again.")
+          : !e.text ? (needsRead(key) ? "Waiting to read…" : "Empty: drafted from the pictures as before.")
+            : e.edited ? "Edited by you" : scene ? "From the picture" : "From their pictures";
+    paintThumb(key, card.querySelector("img"));
+  }
+  // The card's picture: a character's box in the first picture that has one, else the first picture whole.
+  function paintThumb(key, img) {
+    const shown = cardRefs(key);
+    const n = isScene(key) ? null : key;
+    const r = (n != null && shown.find(x => (x.boxes || []).some(b => b.n === n))) || shown[0];
+    if (!r) { img.removeAttribute("src"); return; }
+    const box = (n != null && (r.boxes || []).find(b => b.n === n)?.box) || [0, 0, 1, 1];
+    const thumbKey = `${r.path}:${box.join(",")}`;
+    if (img.dataset.key === thumbKey) return;
+    img.dataset.key = thumbKey;
+    const pic = new Image();
+    pic.onload = () => {
+      if (img.dataset.key !== thumbKey) return;
+      const [x1, y1, x2, y2] = box;
+      const sw = Math.max(1, (x2 - x1) * pic.naturalWidth), sh = Math.max(1, (y2 - y1) * pic.naturalHeight);
+      const scale = Math.min(1, 192 / sh, 144 / sw);
+      const c = document.createElement("canvas");
+      c.width = Math.round(sw * scale); c.height = Math.round(sh * scale);
+      c.getContext("2d").drawImage(pic, x1 * pic.naturalWidth, y1 * pic.naturalHeight, sw, sh, 0, 0, c.width, c.height);
+      img.src = c.toDataURL("image/jpeg", 0.85);
+    };
+    pic.src = viewUrl(r.path);
+  }
+  // A click on a box (no drag): their card, scrolled to and lit for a moment.
+  function focusCard(key) {
+    const card = castEls.get(key);
+    if (!card || castWrap.hidden) return;
+    card.scrollIntoView({ block: "center", behavior: "smooth" });
+    card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash");
+    setTimeout(() => card.classList.remove("flash"), 1200);
+  }
+  // Renumbering a box swaps its card with the other number's, when only this picture holds them.
+  function swapCards(ref, a, b) {
+    if (castRefs().some(r => r !== ref && (peopleIn(r).includes(a) || peopleIn(r).includes(b)))) return;
+    const all = { ...savedCards() };
+    const [ca, cb] = [all[a], all[b]];
+    if (ca) all[b] = ca; else delete all[b];
+    if (cb) all[a] = cb; else delete all[a];
+    node.properties ||= {};
+    node.properties[CAST_KEY] = all;
+    for (const n of [a, b]) live.delete(n);
+  }
+  // The cards with text, for the draft: used as written.
+  function castForDraft() {
+    const out = {};
+    for (const key of castKeys()) { const card = cardOf(key), t = card.text.trim(), k = requestKey(key); if (t && k && (card.edited || card.sig === castSig(key))) out[k] = t; }
+    return out;
+  }
   if (continuity) box.append(el("div", { className: "muted", textContent: "The source ending and Duration guide this draft. A vision model uses tail frames internally; audio is not analyzed. Review the result, then Apply to node." }));
   if (continuity && mode === "REF2VA" && hook.setUseReferences) {
     includeReferences = el("input", { type: "checkbox", checked: continuity.use_references, onchange: e => {
@@ -261,38 +749,50 @@ async function open(node) {
       const thumb = ref.kind === "image" && ref.path ? el("img", { src: viewUrl(ref.path) }) : el("span", { className: "muted", textContent: ref.saved_reference ? "saved" : ref.kind });
       let roleCell;
       let instructions = null;
+      let people = null, scanPicture = null;
       if (ref.kind === "image" && mode === "REF2VA" && ref.item) {
         // What the picture is (kinds that combine: Characters 1 + 2 and the
         // place behind them) and who is in it, tapped in order. A picture the
         // old single label still describes is saved as that label alone, so
         // drafts made before the buttons keep matching.
         let kinds = kindsOf(ref), who = whoOf(ref), axis = axisFrom(ref.who_axis, who);
-        const takesWho = () => kinds.some(k => k === "character" || k.endsWith("-frame"));
+        // On a Pose the numbers say who takes it, not who is in the picture.
+        const isPose = () => kinds[0] === "pose";
+        const takesWho = () => isPose() || kinds.some(k => k === "character" || k.endsWith("-frame"));
+        // Boxes go on a picture of characters; never on a Pose or Custom one.
+        const canBox = () => kinds.includes("character");
         const kindButtons = el("span", { className: "kinds", role: "group", title: "What this picture is. Character, Place, Style and the frames combine; Pose and Custom stand alone." });
         kindButtons.setAttribute("aria-label", `${name} is`);
-        const whoButtons = el("span", { className: "who", role: "group", title: "Who is in it. Pictures with the same Character number are one character. With two or more, the order below can say where each one stands." });
+        const whoButtons = el("span", { className: "who", role: "group", title: WHO_TITLE });
         whoButtons.setAttribute("aria-label", `${name} who is in it`);
         const axisButtons = el("span", { className: "who-axis", role: "group", title: AXIS_TITLE });
         axisButtons.setAttribute("aria-label", `${name} order`);
         const paint = () => {
           for (const b of kindButtons.querySelectorAll("button")) b.setAttribute("aria-pressed", String(kinds.includes(b.dataset.kind)));
-          const most = Math.max(4, refs.filter(r => r.kind === "image").length, ...refs.flatMap(r => whoOf(r)), ...who);
-          whoButtons.replaceChildren(el("span", { className: "who-label", textContent: "Who" }), ...Array.from({ length: Math.min(most, 32) }, (_, i) => {
+          const most = whoShown(refs.filter(r => r.kind === "image").length, [...refs.flatMap(r => whoOf(r)), ...who]);
+          whoButtons.title = isPose() ? "Who takes this pose: the characters whose numbers you tap. Nobody in the pose picture becomes a character." : WHO_TITLE;
+          whoButtons.replaceChildren(el("span", { className: "who-label", textContent: isPose() ? "Who takes it" : "Who" }), ...Array.from({ length: Math.min(most, 32) }, (_, i) => {
             const n = i + 1, at = who.indexOf(n);
             const b = el("button", { type: "button", textContent: String(n), onclick: () => tapWho(n) });
             b.setAttribute("aria-pressed", String(at >= 0));
             b.dataset.order = axis && who.length > 1 && at >= 0 ? String(at + 1) : "";
             return b;
           }));
-          whoButtons.hidden = !takesWho();
+          // People boxes on a character picture say who is in it, left to right.
+          const boxed = !!people?.boxes().length;
+          whoButtons.hidden = !takesWho() || boxed;
           for (const b of axisButtons.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.axis === axis));
-          axisButtons.hidden = !takesWho() || who.length < 2;
+          // Where takers stand comes from the shots, not from the pose picture.
+          axisButtons.hidden = !takesWho() || isPose() || who.length < 2 || boxed;
+          if (people) people.element.hidden = !canBox();
+          if (scanPicture) scanPicture.hidden = !castOn || !ref.path || !(isPose() || kinds.includes("place") || kinds.includes("style"));
         };
         const save = () => {
+          if (isPose()) axis = "";
           const label = primaryLabel(kinds, who, axis);
           const simple = describesAlone(label, kinds, who, axis);
           ref.easy_role = label;
-          const stored = axisTo(axis, who);
+          const stored = isPose() ? "" : axisTo(axis, who);
           if (simple) { delete ref.picture_kinds; delete ref.who; delete ref.who_axis; }
           else { ref.picture_kinds = [...kinds]; ref.who = [...who]; if (stored) ref.who_axis = stored; else delete ref.who_axis; }
           const role = labelRole(label);
@@ -302,18 +802,27 @@ async function open(node) {
           syncVisionUI();
           if (instructions) instructions.placeholder = INSTRUCTIONS_HINT[label] || "What should this reference contribute? (optional)";
           node.graph?.setDirtyCanvas(true, true);
+          // Called here, not from a click listener: the buttons are redrawn
+          // above, so a listener higher up sees a detached button and misses it.
+          refsChanged();
         };
         // Character picks a number no other picture uses.
         const freeCharacter = () => {
           const used = new Set(refs.filter(r => r !== ref && kindsOf(r).includes("character")).flatMap(r => whoOf(r)));
-          let n = 1; while (used.has(n) && n < 32) n += 1; return n;
+          let n = 1; while (used.has(n) && n < WHO_MAX) n += 1; return n;
         };
         const tapKind = k => {
+          const wasPose = isPose();
           if (ALONE_KINDS.has(k)) kinds = [k];
           else if (kinds.includes(k)) { if (kinds.length === 1) return; kinds = kinds.filter(x => x !== k); }
           else kinds = KIND_ORDER.filter(x => x === k || (kinds.includes(x) && !ALONE_KINDS.has(x)));
+          // In and out of Pose the numbers change meaning (who is in it /
+          // who takes it), so the old ones go rather than carry across.
+          if (wasPose !== isPose()) { who = []; axis = ""; }
           if (kinds.includes("character") && !who.length) who = [freeCharacter()];
           if (!takesWho()) { who = []; axis = ""; }
+          // Not a character picture any more: its boxes would say who is in it.
+          if (!canBox()) people?.clear();
           save();
         };
         // A tap adds that number at the end; a second tap takes it out. A
@@ -331,8 +840,15 @@ async function open(node) {
           b.dataset.axis = value;
           axisButtons.append(b);
         }
+        people = ref.path ? peopleEditor(ref, name, boxes => {
+          if (boxes.length) { who = whoFromBoxes(boxes); axis = who.length > 1 ? "x" : ""; }
+          save();
+        }) : null;
+        // A place, style or pose picture has no people to box: this reads its card again.
+        scanPicture = el("button", { type: "button", textContent: "Scan picture", title: "Read this picture's place, style or pose card again. A card you edited is read again too.",
+          onclick: () => { if (!running && !loadingModels) scanCards(keysOfPicture(ref).filter(isScene)); } });
         paint();
-        roleCell = el("span", { className: "pick" }, kindButtons, whoButtons, axisButtons);
+        roleCell = el("span", { className: "pick" }, kindButtons, whoButtons, axisButtons, el("span", { className: "who-axis" }, scanPicture));
       } else if (ref.kind === "image" && BASE_ROLE[mode] && ref.item && !ref.saved_reference) {
         // A frame in I2VA / FL2VA / L2VA: who is in it, so the idea's
         // "Character 1" can say which person in the frame that is (a
@@ -351,9 +867,10 @@ async function open(node) {
           persistReference(ref, { forge_who: who.join(","), forge_who_axis: stored });
           paint();
           node.graph?.setDirtyCanvas(true, true);
+          refsChanged();
         };
         const paint = () => {
-          const most = Math.max(4, refs.filter(r => r.kind === "image").length, ...who);
+          const most = whoShown(refs.filter(r => r.kind === "image").length, who);
           whoButtons.replaceChildren(el("span", { className: "who-label", textContent: "Who" }), ...Array.from({ length: Math.min(most, 32) }, (_, i) => {
             const n = i + 1, at = who.indexOf(n);
             const b = el("button", { type: "button", textContent: String(n), onclick: () => { who = at >= 0 ? who.filter(x => x !== n) : [...who, n]; save(); } });
@@ -362,15 +879,24 @@ async function open(node) {
             return b;
           }));
           for (const b of axisButtons.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.axis === axis));
-          axisButtons.hidden = who.length < 2;
+          const boxed = !!people?.boxes().length;
+          whoButtons.hidden = boxed;
+          axisButtons.hidden = who.length < 2 || boxed;
         };
         for (const [value, text] of AXIS_BUTTONS) {
           const b = el("button", { type: "button", textContent: text, onclick: () => { axis = axis === value ? "" : value; save(); } });
           b.dataset.axis = value;
           axisButtons.append(b);
         }
+        people = ref.path ? peopleEditor(ref, name, boxes => {
+          if (boxes.length) { who = whoFromBoxes(boxes); axis = who.length > 1 ? "x" : ""; }
+          save();
+        }) : null;
         paint();
-        roleCell = el("span", { className: "pick" }, el("span", { className: "muted", textContent: BASE_ROLE[mode] }), whoButtons, axisButtons);
+        // FL2VA's ends are its slots: the first picture is the first frame and
+        // the second the last, as framed_brief reads them on the server.
+        const end = mode === "FL2VA" ? (refs.filter(r => r.kind === "image").indexOf(ref) === 1 ? "last frame" : "first frame") : BASE_ROLE[mode];
+        roleCell = el("span", { className: "pick" }, el("span", { className: "muted", textContent: end }), whoButtons, axisButtons);
       } else {
         roleCell = el("span", { className: "muted", textContent: ref.saved_reference ? "saved reference" : ref.kind === "image" ? BASE_ROLE[mode] || "frame" : ref.kind === "video" ? `motion · ${ref.stream}` : "voice" });
       }
@@ -388,14 +914,15 @@ async function open(node) {
         }
         notes.append(extra);
       }
-      list.append(el("div", { className: "ref" }, thumb, el("span", { textContent: name }), roleCell, notes));
+      list.append(el("div", { className: "ref" }, thumb, el("span", { textContent: name }), roleCell, notes, ...(people ? [people.element] : [])));
     }
     box.append(el("div", { className: "field" }, el("label", { textContent: "References on the timeline" }), list));
     if (labelled) {
       box.append(el("span", { className: "muted", textContent: continuity
         ? "Pictures with the same Character number are one character."
-        : 'Pictures with the same Character number are one character. A picture with several people: tap each number in order, left to right (or pick top to bottom, front to back). A picture can be more than one thing: Character and Place for people with the background behind them, or a character who is also the first frame. In the idea, write "Character 1", "Character 2" and "the place". Image-only labelled drafts need no writer vision; mixed media and saved references use the full REF2VA path.' }));
+        : 'Pictures with the same Character number are one character. A picture with several people: tap each number in order, left to right (or pick top to bottom, front to back). A picture can be more than one thing: Character and Place for people with the background behind them, or a character who is also the first frame. On a Pose, the numbers say who takes the pose. In the idea, write "Character 1", "Character 2" and "the place". Image-only labelled drafts need no writer vision; mixed media and saved references use the full REF2VA path.' }));
     }
+    box.append(castWrap);
     box.append(visionChoice, visionHint, normalReferenceHint);
   } else if (mode !== "T2VA" && !continuity) {
     box.append(el("div", { className: "muted", textContent: `${mode} expects pictures on the timeline; none are loaded, so the model writes from the idea alone.` }));
@@ -435,7 +962,7 @@ async function open(node) {
       const input = el("textarea", { rows: 2, value: typed[i] || "", disabled: loadingModels || !!running,
         placeholder: count === 1 ? "What happens in the shot (optional)" : `What happens in shot ${i + 1} (optional)` });
       input.setAttribute("aria-label", `Shot ${i + 1}`);
-      input.addEventListener("input", () => { typed[i] = input.value; clearDraft(); });
+      input.addEventListener("input", () => { typed[i] = input.value; clearDraft(); renderCast(); });
       return el("div", { className: "field" }, el("label", { textContent: `Shot ${i + 1}` }), input);
     }));
     shotBox.hidden = !count;
@@ -454,18 +981,21 @@ async function open(node) {
   // before they existed still match.
   const inputKey = () => {
     const rows = shotRows().map(r => r.trim());
-    return JSON.stringify([brief.value.trim(), structured.checked, definitions.value, refs.map(({ item, ...r }) => r), ...(rows.some(Boolean) ? [rows] : [])]);
+    const cards = castForDraft();
+    // The cards join the key only when there are some, so drafts saved before them still match.
+    return JSON.stringify([brief.value.trim(), structured.checked, definitions.value, refs.map(({ item, ...r }) => r), ...(rows.some(Boolean) ? [rows] : []), ...(Object.keys(cards).length ? [cards] : [])]);
   };
   const referenceControls = Array.from(box.querySelectorAll(".refs input, .refs select, .refs textarea, .refs .pick button"));
-  const controls = [brief, modelSel, detail, creativity, shots, structured, seePictures];
+  const controls = [brief, modelSel, detail, creativity, shots, structured, seePictures, autoCast];
   const setControlsDisabled = disabled => {
-    [...controls, ...box.querySelectorAll(".refs input, .refs select, .refs textarea, .refs .pick button")].forEach(c => { c.disabled = disabled; });
+    [...controls, ...box.querySelectorAll(".refs input, .refs select, .refs textarea, .refs .pick button, .refs .people button, .cast textarea")].forEach(c => { c.disabled = disabled; });
+    if (!disabled) for (const n of castEls.keys()) paintCard(n);
     shotBox.querySelectorAll("textarea").forEach(c => { c.disabled = disabled; });
     if (includeReferences) includeReferences.disabled = !!running;
   };
   setControlsDisabled(true);
-  let result = null;
-  const showResult = entry => {
+  let result = null, selectedEntry = null;
+  const showResult = (entry, fromHistory = false) => {
     if (closed) return;
     brief.value = entry.brief || "";
     if (typeof entry.structured === "boolean") structured.checked = entry.structured;
@@ -486,11 +1016,15 @@ async function open(node) {
       renderShots();
       if (detail.oninput) detail.oninput();
     }
-    result = entry;
+    selectedEntry = entry;
+    // Explicit history reuse replaces prompt text, but never its source or references.
+    result = fromHistory && savedContextMatches(entry.contextKey, hook.contextKey?.())
+      ? { ...entry, contextKey: hook.contextKey?.(), forgeInputKey: inputKey() } : entry;
     output.hidden = false;
     output.textContent = entry.simple_prompt;
-    applyBtn.disabled = loadingModels || !!running || !compatible(entry);
-    if (!compatible(entry)) setStatus("Draft belongs to a different source, duration, model or prompt. Generate again for the current context.", true);
+    applyBtn.disabled = loadingModels || !!running || !compatible(result);
+    if (!compatible(result)) setStatus("Draft belongs to a different source, duration, model or prompt. Generate again for the current context.", true);
+    else if (fromHistory) setStatus("Saved draft selected. Apply to node to use it.");
     renderHistory();
   };
   const renderHistory = () => {
@@ -506,10 +1040,10 @@ async function open(node) {
     if (!entries.length) { historyBox.append(el("span", { className: "muted", textContent: "No prompts generated yet." })); return; }
     entries.forEach((entry, index) => {
       const date = Number.isFinite(entry.createdAt) ? new Date(entry.createdAt).toLocaleString() : "Saved draft";
-      const button = el("button", { type: "button", disabled: loadingModels || !!running, className: result === entry ? "selected" : "", title: "Show this prompt; Apply to node to use it" },
+      const button = el("button", { type: "button", disabled: loadingModels || !!running, className: result && selectedEntry === entry ? "selected" : "", title: "Show this prompt; Apply to node to use it" },
         el("span", { textContent: `${index + 1}. ${entry.mode}${entry.continuity ? " · Continuity" : ""} · ${entry.model || "model"} · ${date}` }),
         el("span", { className: "excerpt", textContent: entry.simple_prompt.replace(/\s+/g, " ").slice(0, 150) }));
-      button.onclick = () => showResult(entry);
+      button.onclick = () => showResult(entry, true);
       historyBox.append(button);
     });
   };
@@ -551,6 +1085,7 @@ async function open(node) {
     renderShots();
     genBtn.disabled = false;
     setStatus("Ready. Generate a draft, then review and Apply.");
+    renderCast();
   } catch (err) {
     setStatus(err.message, true);
     genBtn.disabled = true;
@@ -569,17 +1104,23 @@ async function open(node) {
     setStatus("Idea or options changed. Generate a new draft, or choose a saved draft.");
     renderHistory();
   };
-  brief.addEventListener("input", clearDraft);
+  brief.addEventListener("input", () => { clearDraft(); renderCast(); });
+  refsChanged = () => { clearDraft(); renderCast(); };
   modelSel.addEventListener("change", clearDraft);
+  // Another model may be able to read what this one could not.
+  modelSel.addEventListener("change", () => { castNoVision = false; castNotice.textContent = ""; for (const l of live.values()) l.failedSig = null; renderCast(); });
   creativity.addEventListener("change", clearDraft);
-  shots.addEventListener("change", () => { renderShots(); clearDraft(); });
+  shots.addEventListener("change", () => { renderShots(); clearDraft(); renderCast(); });
   detail.addEventListener("input", clearDraft);
   structured.addEventListener("change", clearDraft);
   seePictures.addEventListener("change", clearDraft);
   referenceControls.filter(c => c.tagName !== "BUTTON").forEach(c => c.addEventListener(c.tagName === "SELECT" ? "change" : "input", clearDraft));
-  box.addEventListener("click", e => { if (e.target.closest?.(".refs .pick button")) clearDraft(); });
+  box.addEventListener("click", e => { if (e.target.closest?.(".refs .pick button")) { clearDraft(); renderCast(); } });
+  // A picture's notes go to the reader too.
+  referenceControls.filter(c => c.tagName !== "BUTTON").forEach(c => c.addEventListener("change", renderCast));
   genBtn.onclick = async () => {
     if (closed) return;
+    if (draftWaiting) return;
     if (running) { cancelRun(); genBtn.disabled = true; setStatus("Cancelling… the model stops at its next token, then unloads."); return; }
     const text = brief.value.trim();
     if (openedKey !== hook.contextKey?.()) { setStatus("Director context changed. Close and reopen Forge.", true); return; }
@@ -587,6 +1128,14 @@ async function open(node) {
     if (!text && !continuity && !rows.some(r => r.trim())) { setStatus("Write the idea first.", true); return; }
     const missing = refs.find(r => r.role === "custom" && !r.instructions.trim());
     if (missing) { setStatus("Custom reference: describe what this image should contribute, or choose a preset role.", true); return; }
+    genBtn.disabled = true;
+    draftWaiting = true; setControlsDisabled(true);
+    if (castBusy) setStatus("Waiting for the Cast card being read, then writing…");
+    await castQuiet();
+    draftWaiting = false;
+    setControlsDisabled(false);
+    genBtn.disabled = false;
+    if (closed || openedKey !== hook.contextKey?.()) { castResume(); return; }
     briefs.set(briefKey, text);
     remember({ model: modelSel.value, creativity: creativity.value, detail: Number(detail.value), shots: shots.value, see_pictures: seePictures.checked });
     result = null; output.hidden = true; output.textContent = ""; renderHistory();
@@ -609,6 +1158,7 @@ async function open(node) {
           output_canvas: hook.outputCanvas?.() ?? null,
           detail: Number(detail.value), creativity: creativity.value, shots: shots.value, shot_briefs: rows,
           references: refs.map(({ item, ...r }) => r), settings: forgeSettings(), continuity, easy, see_pictures: easy && seePictures.checked,
+          ...(castOn ? { cast: castForDraft() } : {}),
           structured: !!continuity && mode === "REF2VA" && structured.checked, existing_definitions: definitions.value.trim(),
         }),
       });
@@ -636,6 +1186,7 @@ async function open(node) {
       genBtn.disabled = false;
       genBtn.textContent = "Regenerate";
       renderHistory();
+      castResume();
     }
   };
   applyBtn.onclick = () => {

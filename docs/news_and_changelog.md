@@ -2,9 +2,37 @@
 
 Collection-wide news and change history for the DaSiWa Custom Nodes — one place to see what changed across every node. Per-node deep dives (UI guides, wiring, options) stay in their own docs, linked from the README.
 
-This changelog covers **2026-07-05 → 2026-10-13**. Older history lives in the git log. Entries within each section are listed **newest first**.
+This changelog covers **2026-07-05 → 2026-10-16**. Older history lives in the git log. Entries within each section are listed **newest first**.
 
 ## News
+
+- **Sample-exact Opus segment export (0.5.28):** Segment Decode carries the exact segment interval into Enhanced Video Combine. Opus resamples H3 audio directly to 48 kHz, and the exporter corrects only the bounded sample-grid rounding remainder before encoding. Publish keeps its strict duration checks; ordinary audio without a segment interval is not stretched to video length. No workflow rewiring is needed.
+
+- **Continuity subgraph validation fix (0.5.27):** New segment only checks ComfyUI's compiled prompt, so valid Segment Prepare/Decode chains inside subgraphs and bypassed upscalers are accepted without a full-timeline fallback. Saving a workflow no longer runs execution validation. Advanced output hints explain full-timeline versus new-section export with the same wiring.
+
+- **Join Clips review fixes (Git update within 0.5.26):** Restore H.264 side-data compatibility and sample-exact joined audio duration with PyAV 18 and 19, keep inactive Continuity from blocking ordinary takes, preserve Core decoding and audio normalization for uncaptured Full timeline takes, reject oversized transition joins before rendering, and avoid leftover partial files after copy preflight errors. Transition guides resize edge frames before retaining batches and check host RAM before allocation. No new controls or version bump.
+
+- **Lossless video copy in Join Clips (0.5.26):** new opt-in checkbox *Copy video without re-encoding when possible*. When all clips share codec, encoder settings and keyframe cuts (e.g. a continuity chain from one workflow), the video is copied bit-for-bit and only the audio is re-encoded; otherwise the join re-encodes as before and says why. [Details →](h3_continuity.md#join-exported-clips)
+
+- **Transparent WebP and WebM (0.5.25):** Enhanced Video Combine keeps the alpha channel of RGBA batches in Animated WebP and VP9 WebM/MKV (CPU encoders, 8-bit). Animated WebP files now loop forever as intended, and the `quality` slider now applies to WebP (it was silently ignored). [Details →](enhanced_video_combine.md#transparency)
+
+- **One wiring for both Continuity modes (0.5.24):** Segment Prepare and Segment Decode now also run **Full timeline** (identical to Append & Stage + core VAE decoding), so a workflow wired once can switch between Full timeline and New segment only in the Director. Segment exports may now pass through spatial post-processing (upscale, resize, watermark) before the exporter. [Usage →](h3_continuity.md#which-option-to-use)
+
+- **H3 transitions in Join Clips (0.5.23):** The Join clips dialog can render a short H3 bridge for every cut between uploaded videos. It reuses the Director's Guide, model and sampler: the clip edges become native H3 video+audio guides, only the generated middle is inserted, then the usual model-free join runs. New nodes MiniMaxH3 • Transition Guide/Render work in API mode too. Overlay fields now have labels, source/selected durations and Remove. [Usage →](h3_continuity.md#join-exported-clips)
+
+- **H3 segments and Join Clips (0.5.22, Gitea testing):** Opt-in segment-only Continuity uses immutable AV deltas and bounded source-tail rendering, with separate Segment Prepare/Decode nodes. The Director adds one contextual Join clips dialog for Continuity chains or uploaded videos; assembly is a model-free H.264/AAC re-encode with explicit preflight confirmation. Full-timeline workflows remain the default. CPU Core/codec contracts and real isolated classic/Nodes 2.0 queue tests are covered; pretrained seam quality and peak-VRAM savings remain live-test gates. AI repair of independent clip transitions is not released. [Usage and limits →](h3_continuity.md#continuity-output-full-timeline-or-new-segment)
+
+- **RefMod export fix (10-15, 0.5.21):** RefMod bundle saving fsyncs the temporary file with a read-write descriptor (`'rb+'`), fixing the Windows `OSError: [Errno 9] Bad file descriptor` that prevented exports from being saved.
+
+- **Director RefMod creation & editing (10-15, 0.5.20):** Create RefMod beside Save exports selected media as an independent v5 safetensors bundle through an isolated queue job. Selecting a supported saved standalone RefMod or v5 bundle loads its members automatically; edit bundle/member descriptions and concept type, deselect members, then **Save Changes** creates a new copy without re-encoding or overwriting the original. Reset the picker to restore the Director media-line creation view. Stored latents remain usable for generation; original media files are not embedded for preview. Includes the 0.5.19 export work below. Git publication is separate from Registry acceptance. [Usage →](minimax_h3_director.md#create-a-refmod)
+
+- **Director RefMod export (0.5.19 development, included in 0.5.20):** Adds Create RefMod beside Save with a separate media-preview/settings overlay, selection and editable reference descriptions. A namespaced output node encodes selected references and saves a no-overwrite v5 safetensors bundle through an isolated queue job; no sampler, additional RefMod pack or automatic duplicate conditioning. Preserves crops and stream choices; concept texts are metadata, not model training. [Usage →](minimax_h3_director.md#create-a-refmod)
+
+- **Forge and frontend update (0.5.18):** Publishes the Cast/People-box work and subsequent safety fixes to GitHub and Gitea. Explicit history selection can reapply a saved prompt after editing or applying another prompt, but changed source, references, mode, duration, canvas or model connections still require a fresh compatible draft. Advanced LoRA Loader uses native DOM controls for sharp text at canvas zoom, with bounded info/clear buttons and hover feedback. Video Combine supports fullscreen and reliable preview seeking; the renderer fixes below are included. Git publication triggers the existing Registry workflow; Registry acceptance and real model adherence are separate checks.
+
+- **Forge review fixes (Git update within 0.5.17):** Protects edited cards during renumbering, excludes stale automatic appearances from Generate, serializes Find people with drafting, preserves warm-model cleanup after preparation errors and carries the existing adult-only policy through reader/card insertion. No additional version bump or GitHub/Registry publication.
+
+- **H3 Forge Cast and People boxes (0.5.17, Gitea testing):** Integrates PR #78–#80 from @yoimtrashgaming-prog: mode-gated media, growing Who buttons, Pose takers, editable people boxes and character/place/style/pose cards. Automatic Cast reading defaults on with a saved opt-out; no-vision stops automatic retries, queued reads are cancellable, stale replies are discarded, and explicit Idea/Shot changes override conflicting card traits. Existing canvas/shot policy, dialogue, Continuity, native conditioning and node interfaces remain. Backend contracts and classic/Nodes 2.0 workflow roundtrips are tested with mocked LLM transport; real model adherence remains a live-test gate. This is a Git testing update, not a tagged or Registry-approved release. [Usage →](minimax_h3_director.md#prompt-forge-optional)
 
 - **Frontend fixes (Git update after 0.5.16):** Director manual prompt edits survive switching between a Continuity source and No source. Advanced LoRA Loader mounts its existing stack editor in both renderers; Prompt Writer keeps the prefix compact while the idea grows, Wildcard Builder retains its scroll panel, and Enhanced Video Combine exposes Help in Nodes 2.0. Saved node IDs and backend inputs remain unchanged; no package version bump.
 
@@ -156,6 +184,17 @@ Quick reference for the version bumps inside this window, newest first:
 
 | Version | Date | Headline |
 |---|---|---|
+| 0.5.28 | 10-16 | Exact H3 segment boundaries through Opus export; native 48-kHz Opus input and strict Publish checks |
+| 0.5.27 | 10-16 | Continuity validates compiled subgraphs and bypasses; clearer Advanced output hints |
+| 0.5.26 | 10-16 | Join Clips: opt-in lossless video copy with automatic re-encode fallback |
+| 0.5.25 | 10-16 | Enhanced Video Combine: RGBA alpha in Animated WebP and VP9 WebM/MKV; WebP loops forever and honours `quality` |
+| 0.5.24 | 10-16 | Segment Prepare/Decode run both output modes; segment exports allow spatial post-processing |
+| 0.5.23 | 10-16 | H3 transition bridges in Join Clips; labelled overlay fields, durations, Remove; PyAV 19 H.264 metadata fix |
+| 0.5.22 | 10-15 | Gitea testing: opt-in H3 delta segments, bounded decode and model-free Join Clips; AI transition repair gated |
+| 0.5.21 | 10-15 | RefMod export fix: read-write fsync descriptor so bundle saving works on Windows |
+| 0.5.20 | 10-15 | Director RefMod creation and editing: automatic saved-member loading, editable descriptions, media-line reset and no-overwrite Save Changes copies |
+| 0.5.18 | 10-14 | GitHub/Gitea update: Forge history reapply, Cast/People safety fixes, sharp LoRA DOM controls and preview seeking/fullscreen |
+| 0.5.17 | 10-14 | Gitea testing: Forge People boxes, editable Cast/scene cards, automatic reading with opt-out, Idea priority and safe queued/stale reads |
 | 0.5.16 | 10-13 | H3 Memory Planning toggle and configurable reserve slider (0–100%, default 5%); legacy MB caps retained |
 | 0.5.15 | 10-13 | H3 Enhanced Upscale support for the Director Image Inpaint five-frame pass, including optional native refinement |
 | 0.5.14 | 10-12 | H3 Forge continuation idea priority, identity-only structured history, text-only fallback context and advisory repeated-action warning |
@@ -229,6 +268,8 @@ Quick reference for the version bumps inside this window, newest first:
 ## Changelog
 
 ### MiniMax H3 Director (v1)
+
+- **10-14 (0.5.18):** Includes mode-gated Forge media, Who selections up to 32, Pose takers, first/last FL2VA slots, editable People boxes and Cast/scene cards from PR #78–#80. Preserves explicit Idea/Shot priority, edited cards and current reference grounding; stale automatic cards are excluded until reread. Find people and drafting are serialized, stale/renumbered read replies are rejected, and warm cleanup survives preparation errors. Explicit saved-history selection may replace prompt text without replacing the source or reference context; changes after selection still block Apply. Automatic Cast reading defaults on with a saved opt-out; draft picture vision remains independent and defaults off.
 
 - **Git fix after 0.5.16:** Manual prompt edits immediately update the new-clip and continuation stores, preventing a source/No source switch from restoring an older Forge draft. Empty prompts and whitespace are preserved. Explicit Forge Apply and programmatic Continuity templates retain their context-specific behavior. Added source round-trip regression tests.
 
@@ -311,6 +352,8 @@ Patch Comfy Kitchen Attention was retired in **0.4.68**; the entries below descr
 
 ### Advanced LoRA Loader (formerly LTX-2.3)
 
+- **10-14 (0.5.18):** Native DOM text and controls replace the rasterized stack surface for sharp canvas zoom. Info/clear buttons gain bounded hit areas and hover feedback; clear retains strengths and does not delete files. Existing themes, serialized stack settings and model application remain unchanged. Browser checks cover zoom and device-pixel ratios 1/1.25/2, pointer actions, value editing, resize and removal/re-add.
+
 - **Git fix after 0.5.16:** Reuses the stack painter and pointer controls in a DOM canvas for classic and Nodes 2.0. Inline value editors follow the mounted surface; resize, removal/re-add and asynchronous key-count updates repaint it. Existing stack, model type and cache input slots remain canonical on workflow reload. Includes an isolated browser regression script; LoRA application is unchanged.
 
 - **09-08:** **Civitai mirror links + (i) panel rework (0.4.35):** the (i) panel now always shows **both** Civitai mirror links — the `.com` link labeled `BLUE:` (blue) and the `.red` link labeled `RED:` (red); the labels are plain text, only the URL is clickable. Backend (`nodes/lora_info.py`): the by-hash lookup runs on `.com` first and **falls back to the `.red` mirror** on a 404 (verified byte-identical mirror, same `modelId`/`versionId`), and results are memoized **including misses** — a negative lookup no longer re-hits the Civitai API on every panel open (the stored error text is preserved in the cache entry; the panel's **Refresh** button forces a re-lookup via `refresh=true`). Panel layout: the file name moved to its own full-width row above the controls (long folder paths wrap independently and can no longer stretch the button row), and the sha256 hint sits on its own row directly under the name (9 px, `user-select:all`). The earlier `.com`/`.red` domain selector buttons and the `civitai_domain` localStorage/property machinery were removed with the rework — both links are always shown.
@@ -331,6 +374,8 @@ Patch Comfy Kitchen Attention was retired in **0.4.68**; the entries below descr
 - **08-01:** adaptive CPU RAM reserve shared with the Watermark compositor.
 
 ### Enhanced Video Combine
+
+- **10-14 (0.5.18):** Includes fullscreen playback and dependable preview seeking from the post-0.5.16 Git update. The player retains the browser-compatible preview and original download paths; encoding settings are unchanged.
 
 - **Git fix after 0.5.16:** Adds a Help button beside preview controls so the existing in-app guide is accessible in Nodes 2.0 as well as classic canvas. Classic title-bar help remains available.
 

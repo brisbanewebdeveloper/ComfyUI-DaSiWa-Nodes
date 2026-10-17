@@ -6,6 +6,7 @@ import os
 import re
 
 from .llm_backends import ForgeError
+from .h3_people import MAX_BOXES, boxed_places, boxes_of, who_from_boxes
 
 BUNDLE_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "h3_forge.json")
 BASE_MODES = ("T2VA", "I2VA", "FL2VA", "L2VA")
@@ -88,6 +89,10 @@ def validate_references(references):
                 total += len(value)
         if ref.get("role") == "custom" and not ref.get("instructions", "").strip():
             raise ForgeError("bad_references", "Custom references need nonblank reference instructions.")
+        boxes = ref.get("boxes")
+        if boxes is not None and (not isinstance(boxes, list) or len(boxes) > MAX_BOXES or not all(
+                isinstance(b, dict) and isinstance(b.get("box"), list) and len(b["box"]) == 4 for b in boxes)):
+            raise ForgeError("bad_references", f"People boxes must be a list of at most {MAX_BOXES} boxes of four numbers.")
     if total > 48000:
         raise ForgeError("bad_references", "Reference context exceeds 48,000 characters.")
     return references
@@ -232,11 +237,16 @@ def output_canvas_context(canvas):
             "Use this aspect ratio only; reference-image dimensions and example formats are not the output canvas.")
 
 
-def build_user_message(bundle, brief, mode, duration, detail, creativity, references, carries_image, attached_labels=None, output_canvas=None, cast=None, shots=None):
+def build_user_message(bundle, brief, mode, duration, detail, creativity, references, carries_image, attached_labels=None, output_canvas=None, cast=None, shots=None, cards=None):
     """`cast` is easy mode's (easy_cast): the brief's names become tags and the
     cast block replaces the labelled picture lines; video, audio and saved
     references keep theirs. `shots` is the Shots control: "Auto" or None sends
-    nothing."""
+    nothing. `cards` are the Cast list's, {character number: text}, used as
+    written (nodes/h3_cast.py)."""
+    from .h3_cast import carded_tags, character_cards, frame_cast, framed_cast_lines
+    cards = cards or {}
+    carded = carded_tags(cast, cards) if cast is not None else {}
+    card_priority = ("Cast cards supply reference appearance only. Explicit appearance, outfit, setting or style changes in the Idea or Shot instructions take priority over conflicting card traits; preserve all other traits. Never combine a replaced garment or trait with its replacement.")
     if cast is not None:
         brief = easy_brief(brief, cast)
     else:
@@ -274,9 +284,9 @@ def build_user_message(bundle, brief, mode, duration, detail, creativity, refere
         others = [line for line in ref_lines if not any(line.startswith(f"- {tag}") for tag in labelled)]
         if others:
             lines += ["", "References:", *others]
-        lines += easy_lines(cast, sees_pictures=bool(carries_image and attached_labels))
+        lines += easy_lines(cast, sees_pictures=bool(carries_image and attached_labels), cards=carded)
         if carries_image and attached_labels:
-            wanted = describe_targets(cast, attached_labels)
+            wanted = describe_targets(cast, attached_labels, carded)
             unseen = [tag for _ref, tag in pictures if tag not in attached_labels]
             if unseen:
                 lines.append(f"Reference pictures {', '.join(unseen)} are not visible. Do not invent visual attributes; use explicit text only.")
@@ -313,6 +323,11 @@ def build_user_message(bundle, brief, mode, duration, detail, creativity, refere
                 if len(labels) == 1 else
                 f"The pictures for {', '.join(labels)} are attached to this message, in that order. Look at them — the lines above say what each one is FOR, the pictures say what is in them."
             )
+        # A frame mode has no Subject definitions: the cards reach the writer here.
+        if mode in ("I2VA", "FL2VA", "L2VA") and cards:
+            lines += framed_cast_lines(frame_cast(references, mode), character_cards(cards))
+    if cards:
+        lines += ["", card_priority]
     return "\n".join(lines)
 
 
@@ -329,9 +344,17 @@ def parse_segments(text, expected):
     if not matches:
         raise ForgeError("no_segments", "The model returned no ===SEGMENT: markers — it did not follow the output format. Try a larger model.", raw)
     segments = {}
+    # A section headed with its official field name is that section: a small
+    # model can write `non_diegetic_music` for Music, and the draft then failed
+    # as "left out: Music" (PromptForge saw it from a 4B, 12 Oct 2026).
+    by_field = {field: label for label, field in _OFFICIAL.items()}
     for i, m in enumerate(matches):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(raw)
-        segments[m.group(1).strip()] = raw[m.end():end].strip()
+        heading = m.group(1).strip()
+        label = by_field.get(heading, heading)
+        if label in segments:
+            label = heading
+        segments[label] = raw[m.end():end].strip()
     if "Refused" in segments:
         raise ForgeError("refused", f"The model refused: {segments['Refused']}", raw)
     missing = [label for label in expected if label not in segments]
@@ -459,8 +482,9 @@ _DESCRIBE_FRAME = "a general description of the whole picture - who and what is 
 _DESCRIBE_POSE = "the pose only - stance, where the arms and legs are, the gesture and which way they face; not who it is or what they wear."
 
 
-def describe_targets(cast, attached_labels=None):
-    """Targets backed by attached pictures; None preserves the helper's old API."""
+def describe_targets(cast, attached_labels=None, carded=()):
+    """Targets backed by attached pictures; None preserves the helper's old API.
+    A character with a Cast card is never a target: the card is their look."""
     visible = None if attached_labels is None else set(attached_labels)
 
     def attached(numbers):
@@ -482,7 +506,7 @@ def describe_targets(cast, attached_labels=None):
                          f"{', not ' + not_them if not_them else ''}; every detail must belong to that person.")
         return "".join(notes)
     out = [(s["tag"], what, about + (only(s) if s["kind"] == "character" else ""))
-           for s in cast["subjects"] if s["kind"] in _DESCRIBE
+           for s in cast["subjects"] if s["kind"] in _DESCRIBE and s["tag"] not in carded
            # A picture of several people with no order picked cannot say which
            # one this is, so it does not make a target on its own.
            and attached(s["pictures"] + [p["picture"] for p in s.get("placements", []) if p.get("position")]
@@ -491,7 +515,7 @@ def describe_targets(cast, attached_labels=None):
     out += [(f"<Picture {f['picture']}>", f"the {f['which']} frame", _DESCRIBE_FRAME)
             for f in cast["frames"] if attached([f["picture"]])]
     out += [(f"<Picture {u['picture']}>", "a pose", _DESCRIBE_POSE)
-            for u in cast["uses"] if u["which"] == "pose" and attached([u["picture"]])]
+            for u in cast["uses"] if u["which"] == "pose" and attached([u["picture"]]) and f"<Picture {u['picture']}>" not in carded]
     return out
 
 
@@ -563,7 +587,10 @@ def _who_axis(ref):
 
 
 def _places(count, ref):
-    """Positions in tap order, or () when no order was picked."""
+    """Positions in tap order, or () when no order was picked. People boxes
+    order a picture left to right by where they sit, and go on past four."""
+    if boxes_of(ref):
+        return boxed_places(count) if count > 4 else _POSITIONS.get(count, ())
     axis = _who_axis(ref)
     if axis is None:
         return ()
@@ -576,6 +603,9 @@ def place_word(position):
     """"on the left", "in the middle", "at the top", "in front", "behind"."""
     if position.startswith("position "):
         return f"at {position}"
+    # "furthest left", "second from the left": already a place on their own.
+    if position.startswith("furthest ") or position.endswith("from the left"):
+        return position
     if position == "front":
         return "in front"
     if position == "back":
@@ -615,7 +645,12 @@ def picture_kinds(ref):
 
 def picture_who(ref):
     """Who is in a picture, in tap order: the panel's buttons (`who`), else
-    the single label's numbers ("character-2", "group-21")."""
+    the single label's numbers ("character-2", "group-21"). People boxes,
+    when the picture has them, say it instead, left to right."""
+    # Not on a Pose: its numbers say who takes it, not who is in it.
+    boxed = boxes_of(ref) if picture_kinds(ref)[0] not in ("pose", "custom") else []
+    if boxed:
+        return who_from_boxes(boxed)
     role = _easy_role(ref)
     from_label = ([int(role.rsplit("-", 1)[1])] if role.startswith("character-")
                   else [int(d) for d in role.split("-", 1)[1]] if role.startswith("group-") else [])
@@ -641,7 +676,8 @@ def framed_brief(brief, references, mode):
         return brief
     phrase = {}
     for i, ref in enumerate(_images(references)):
-        given = ref.get("who") if isinstance(ref.get("who"), list) else []
+        boxed = boxes_of(ref)
+        given = who_from_boxes(boxed) if boxed else ref.get("who") if isinstance(ref.get("who"), list) else []
         who = []
         for n in given:
             if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 32 and n not in who:
@@ -687,7 +723,9 @@ def easy_cast(references):
             continue
         kinds, tapped = picture_kinds(ref), picture_who(ref)
         if kinds[0] in ("pose", "custom"):
-            uses.append({"picture": n, "which": kinds[0], "ref": ref})
+            # A pose's numbers say who takes it, not who is in the picture.
+            uses.append({"picture": n, "which": kinds[0], "ref": ref,
+                         "takers": tapped if kinds[0] == "pose" else []})
             continue
         plain = {**ref, "instructions": "", "keep": "", "drop": ""}
 
@@ -732,6 +770,15 @@ def easy_cast(references):
     for i, s in enumerate(subjects, 1):
         s["tag"] = f"<Subject {i}>"
     return {"subjects": subjects, "frames": frames, "uses": uses}
+
+
+def pose_takers(cast, use):
+    """" taken by <Subject 1> and <Subject 2>", for a pose with numbers tapped
+    on it, or "". Only characters in the cast are named: a number with no
+    Character picture has no subject to cite."""
+    tags = [s["tag"] for n in use.get("takers") or [] for s in cast["subjects"]
+            if s["kind"] == "character" and s.get("number") == n]
+    return f", taken by {' and '.join(tags)}" if tags else ""
 
 
 def _join_and(items):
@@ -789,8 +836,12 @@ def _tail(refs):
     return f" · {extra}" if extra else ""
 
 
-def easy_lines(cast, sees_pictures=False):
-    """The cast block, in place of the per-picture reference lines."""
+def easy_lines(cast, sees_pictures=False, cards=None):
+    """The cast block, in place of the per-picture reference lines. `cards` are
+    {subject tag: Cast card text}: a carded character's line says `looks:`,
+    which the bundle's labelled system prompt tells the writer to keep."""
+    from .h3_cast import written_look
+    cards = cards or {}
     lines = ["", "Cast (fixed). The person labelled every picture, and Subject definitions are already written from those labels. "
              "Use exactly these subjects: add none, merge none, split none. The video model sees the pictures itself, "
              "so never describe how anyone or anything looks."]
@@ -798,9 +849,17 @@ def easy_lines(cast, sees_pictures=False):
         lines[-1] = ("Cast (fixed). The person labelled every picture, and Subject definitions are already written from those labels. "
                      "Use exactly these subjects: add none, merge none, split none. "
                      "Record visible reference appearance in Descriptions and keep the shots consistent with it; "
-                     "use attached sources only.")
+                     "use attached sources only."
+                     + (' A "looks:" line supplies reference appearance; explicit Idea/Shot changes override only conflicting traits.'
+                        if cards else ""))
+    elif cards:
+        lines[-1] = ("Cast (fixed). The person labelled every picture, and Subject definitions are already written from those labels. "
+                     'Use exactly these subjects: add none, merge none, split none. "looks:" is what was seen in the pictures: '
+                     "set each shot in that place and light, and keep everyone looking as described. Explicit Idea/Shot changes take priority; otherwise never contradict it.")
     for s in cast["subjects"]:
         tail = _tail(s["refs"])
+        if s["tag"] in cards:
+            tail += f" · looks: {written_look(cards[s['tag']])}"
         pics = _picture_list(s["pictures"])
         if s["kind"] == "character":
             lines.append(f'- {s["tag"]} is "{s["name"]}" in the brief, a character, shown {_shown_in(s)}{tail}')
@@ -812,9 +871,13 @@ def easy_lines(cast, sees_pictures=False):
         lines.append((f"- <Picture {f['picture']}> is the first frame: [Shot 1] opens on it exactly" if f["which"] == "first"
                       else f"- <Picture {f['picture']}> is the last frame: the final shot ends on it exactly") + _tail([f["ref"]]))
     for u in cast["uses"]:
-        lines.append((f"- <Picture {u['picture']}> gives a pose only: stance, limb position and gesture; not who anyone is, "
+        stance = cards.get(f"<Picture {u['picture']}>") if u["which"] == "pose" else None
+        lines.append((f"- <Picture {u['picture']}> gives a pose only{pose_takers(cast, u)}: stance, limb position and gesture; not who anyone is, "
                       "their clothes or the background" if u["which"] == "pose"
-                      else f"- <Picture {u['picture']}> is used only as its instructions say") + _tail([u["ref"]]))
+                      else f"- <Picture {u['picture']}> is used only as its instructions say") + _tail([u["ref"]])
+                     + (f" · pose: {stance}" if stance else ""))
+    if cards:
+        lines.append("Explicit Idea/Shot changes override conflicting looks or pose traits; all unchanged traits remain the reference baseline.")
     return lines
 
 
@@ -965,7 +1028,7 @@ def fix_picture_citations(cast, segments, written=("Subject definitions", "Reten
                for n in shared])
 
 
-def easy_segments(cast, segments, description_targets=None):
+def easy_segments(cast, segments, description_targets=None, cards=None):
     """Subject definitions and Retention analysis written in code, into the
     parsed segments, in the reference guide's shape: the definition says what
     the subject looks like (from Descriptions, when the writer saw the
@@ -989,6 +1052,16 @@ def easy_segments(cast, segments, description_targets=None):
                 ". The base draft is available, but its visual descriptions are incomplete; regenerate or review before applying."
             )
 
+    # The Cast list's cards, used as written: never cut, and never replaced by
+    # the writer's own Descriptions. A character's Retention kept list is made
+    # from their card; a place or style card is prose about a whole picture,
+    # so its Retention keeps the stock wording.
+    from .h3_cast import kept_from_look, written_look
+    cards = cards or {}
+    descriptions.update({tag: written_look(text) for tag, text in cards.items()})
+    people = {s["tag"] for s in cast["subjects"] if s["kind"] == "character"}
+    card_kept = {tag: kept_from_look(text) for tag, text in cards.items() if tag in people}
+
     def described(tag):
         return f" As the pictures show: {descriptions[tag]}" if descriptions.get(tag) else ""
 
@@ -1001,10 +1074,13 @@ def easy_segments(cast, segments, description_targets=None):
 
     def define(head, tag, notes, fallback):
         look = descriptions.get(tag, "")
-        return " ".join(x for x in (f"{head}{'.' if look or notes else fallback}", look, notes and f"{_cap(notes)}.") if x)
+        priority = "Reference appearance only: explicit changes in detailed_description override conflicting traits above; retain all unchanged traits." if tag in cards else ""
+        return " ".join(x for x in (f"{head}{'.' if look or notes else fallback}", look, notes and f"{_cap(notes)}.", priority) if x)
 
-    def kept(notes, stock):
-        return f"partially_preserved — {notes}." if notes else f"fully_preserved — {stock}"
+    def kept(notes, stock, tag=None):
+        if notes:
+            return f"partially_preserved — {notes}."
+        return f"fully_preserved — {card_kept[tag]} are retained, except traits explicitly changed in detailed_description." if card_kept.get(tag) else f"fully_preserved — {stock}"
 
     citation_warnings = fix_picture_citations(cast, segments)
     shots = _shots(_bare(segments.get("Detailed description"), ["Detailed description", "integrated_multimodal_description"]))
@@ -1021,16 +1097,16 @@ def easy_segments(cast, segments, description_targets=None):
             if every and not cited:
                 warnings.append(f"{s['name']} ({s['tag']}) is never named in a shot. Check detailed_description, or say in the idea what {s['name']} does.")
             where = _span(cited) or (_span(every) if every else "every shot")
-            retention.append(f"{s['tag']} (appears in {where}): " + kept(notes, "their face, hair, build and outfit are retained in every shot."))
+            retention.append(f"{s['tag']} (appears in {where}): " + kept(notes, "their face, hair, build and outfit are retained in every shot.", s["tag"]))
         elif s["kind"] == "place":
             definitions.append(define(f"{s['tag']} is the place in {pics}, where the video happens", s["tag"], notes,
                                       "; keep it as the picture shows."))
             retention.append(f"{s['tag']} (appears in {_span(every) if every else 'every shot'}): "
-                             + kept(notes, "its layout, landmarks, light and time of day are retained."))
+                             + kept(notes, "its layout, landmarks, light and time of day are retained.", s["tag"]))
         else:
             definitions.append(define(f"{s['tag']} is the rendering style of {pics}, applied to the whole video and not its content",
                                       s["tag"], notes, "."))
-            retention.append(f"{s['tag']} (applies to every shot): " + kept(notes, "its rendering is retained throughout."))
+            retention.append(f"{s['tag']} (applies to every shot): " + kept(notes, "its rendering is retained throughout.", s["tag"]))
     for f in cast["frames"]:
         shot = "[Shot 1]" if f["which"] == "first" else (f"[Shot {last}]" if last else "the final shot")
         tag = f"<Picture {f['picture']}>"
@@ -1040,7 +1116,7 @@ def easy_segments(cast, segments, description_targets=None):
             notes, f"the {'opening' if f['which'] == 'first' else 'closing'} composition, lighting and subject positions are retained."))
     for u in cast["uses"]:
         said = _cap(_sentence(str(u["ref"].get("instructions") or "").strip()))
-        definitions.append((f"<Picture {u['picture']}> gives the pose only: stance, limb position and gesture, "
+        definitions.append((f"<Picture {u['picture']}> gives the pose only{pose_takers(cast, u)}: stance, limb position and gesture, "
                             "not identity, clothing or background." + (f" {said}" if said else "")
                             + described(f"<Picture {u['picture']}>"))
                            if u["which"] == "pose" else f"<Picture {u['picture']}>: {said}")

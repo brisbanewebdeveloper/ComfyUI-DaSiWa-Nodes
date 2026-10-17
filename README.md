@@ -22,10 +22,12 @@ Use **ComfyUI → Settings → Other → DaSiWa → ...** to enable or disable e
 - ⏱️ **Reference trims:** draggable crop markers and preview range, ▶ Play crop; full-file audio amplitude preview; audio/video previews with highlighted crop, draggable live playhead and source-time readout; 2–15s per reference window and ≤15s combined visual / ≤15s combined audio, with input-path validation.
 - 📸 **RefMods:** image/video/audio files and upstream v5 bundles from `models/refmods/`; overlay selection, strength scaling, workflow-local descriptions, runtime `<RefMod N>` → native-label resolution.
 - ✍️ **Prompt editor:** one free-text field per mode; optional structure, shot/RefMod insertion and reference-label prefill; legacy prompts migrate into that field.
+- 👥 **Forge Cast & People boxes:** find or draw character boxes; editable character/place/style/pose cards, automatic vision reading with a saved opt-out; explicit Idea/Shot changes retain priority. Cards persist in workflows; manual descriptions work without vision.
 - ✨ **Prompt Forge:** review/apply H3 drafts from `models/llm`, Ollama or an OpenAI-compatible server. REF2VA picture buttons combine character, place, style and frame roles, with optional ordered people selections (left/right, top/bottom or front/back; no order picked means the numbers say who is in the picture, not where); Pose and Custom remain exclusive; image-only labelled drafts need no writer vision, while mixed references retain the full REF2VA path. Choose Auto or 1–5 shots with optional per-shot descriptions; continuity retains vision context and inherited definitions. [Model setup and limitations →](docs/minimax_h3_director.md#prompt-forge-optional).
 - ♾️ **Continuity (opt-in):** extend a completed 24-fps H3 video/audio take from a pinned latent checkpoint; Duration controls added seconds, new-take capture is opt-in; separate next-action prompt, explicit source advancement, optional Forge draft. [Wiring and limits →](docs/h3_continuity.md).
 - 📐 **Smart resolution:** Auto/custom aspect, resolution and megapixel presets; input scaling via Torch Resize (Off/Auto/Target/Fit/Fill/Fit+pad/Divisible crop).
 - 💾 **Save/Load packs:** reference files, prompt and RefMod selections; append/overwrite with mode-limit and missing-file checks.
+- 📦 **Create & edit RefMods:** beside Save, export selected media as a reusable v5 safetensors bundle with crop previews, editable descriptions and concept metadata—no sampler or additional pack required. Selecting a saved RefMod loads its members automatically; **Save Changes** saves an edited copy without re-encoding or overwriting the original. Reset the picker to return to the media-line creation view. [Usage →](docs/minimax_h3_director.md#create-a-refmod).
 - 🧩 **Native H3 routing:** Director + Guide forward to built-in H3 nodes; selected-model lazy loading and name-bound REF2VA inputs; optional prompt and width/height overwrite sockets.
 - ▶️ **Optional executor:** connect the Director guide to **DaSiWa MiniMax H3 Director Executor** for integrated sampling and video/audio decode.
 - 🔗 **Sequence execution:** combine Director guides through **Sequence Segment** and **Sequence Plan** for mixed FL2VA/REF2VA runs with resume, source passthrough, AV continuity, and concatenated outputs.
@@ -52,6 +54,31 @@ One node that upscales a completed MiniMax H3 video/audio latent and refines it 
 - Continuity: keep Append & Stage before the upscaler and feed it the cumulative latent.
 
 [Upscaler wiring, sockets, checkpoint selection and limits →](docs/minimax_h3_tiled_upscale.md) · [Continuity setup, source import and timing →](docs/h3_continuity.md)
+
+---
+
+### MiniMaxH3 Continuity • Segment Prepare
+
+- **Inputs:** sampler `LATENT` and the matching Guide `continuity_context`; select **New segment only** in Director Advanced.
+- **Outputs:** bounded `render_latent`, matching `segment_context`, publication `ticket`.
+- **Storage:** original-resolution root plus immutable new-token deltas; no repeated full-timeline checkpoint per extension.
+
+### MiniMaxH3 Continuity • Segment Decode
+
+- **Inputs:** local render latent, native H3 video/audio VAEs and **Segment Prepare.segment_context**.
+- **Outputs:** only the new visible `IMAGE` frames and synchronized `AUDIO`; optional Enhanced Upscale goes before this node.
+- **Compatibility:** full-timeline output remains the default; keep every delta's parent checkpoint.
+
+### MiniMaxH3 • Join Clips
+
+![Director clip assembly dialog](assets/DaSiWa-H3-Join-Clips.png)
+
+- **Selection:** Director **Join clips…** dialog for ordered Continuity exports or independent uploaded videos; separate from reference media.
+- **Execution:** isolated model-free queue job; H.264/AAC re-encode at 24 fps, with explicit preflight confirmation.
+- **H3 transitions:** optional per-cut bridge rendered with the Director's own Guide, model and sampler; clip ends act as H3 guides, only the new middle is inserted.
+- **Limits:** matching 8-bit SDR, 24-fps canvases; transitions need Director → Guide → one sampler wiring.
+
+[Which option to use →](docs/h3_continuity.md#which-option-to-use) · [Segment wiring, clip selection, storage and media limits →](docs/h3_continuity.md#continuity-output-full-timeline-or-new-segment)
 
 ---
 
@@ -233,6 +260,7 @@ Converts an `IMAGE` batch into a high-quality video with optional `AUDIO` muxing
 - **Seekable previews (v0.4.40):** Every generated video receives one-second keyframes. MP4 outputs use fast-start metadata. AV1, VP9, HEVC, 10-bit, and other compatibility previews are cached as ordinary H.264/AAC files served with HTTP byte-range support, so browsers can pause and scrub reliably. Downloads remain the unchanged original codec/container.
 - **Containers:** Auto-selects per codec (WebM/MKV/MP4 for AV1/VP9; MP4/MKV for H.264/H.265).
 - **Animated images:** Animated AVIF (GPU AV1 or software) and Animated WebP (`libwebp_anim`). Looping, no audio.
+- **Transparency (v0.5.25):** RGBA batches (for example from the Qwen Image 2.1 VAE) keep their alpha channel in Animated WebP and in VP9 WebM/MKV. Alpha needs the CPU encoders (`libwebp`, `libvpx-vp9`, 8-bit); every other format drops alpha.
 - **Bit depth & quality:** Auto-detects 8-bit vs 10-bit source precision; Auto codec forces 8-bit 4:2:0. CRF/CQ-based quality slider (default 20).
 - **Audio muxing:** Opus/AAC/MP3 selectable; Auto uses Opus (WebM) or AAC (MKV/MP4). Bitrates 64–320k. Optional crop-to-audio.
 - **In-node preview:** Framed player with native hover-reveal controls and hover-to-unmute audio; an optional Mute checkbox keeps the preview permanently silent, and both Autoplay and Mute are remembered with the node. Streamed H.264 transcoding for AV1/H.265 where needed.

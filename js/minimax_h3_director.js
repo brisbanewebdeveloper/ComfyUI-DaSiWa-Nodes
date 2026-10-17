@@ -1,7 +1,9 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
+import { openDaSiWaRefModExport } from "./refmod_export.js";
+import { openClipAssembly } from "./minimax_h3_clips.js";
 import { forgeReferences, refPromptFields, refTemplate, inheritedDefinitions, referenceSnapshot } from "./minimax_h3_forge_state.js";
-import { CONTINUITY_DEFAULTS as DEFAULT_CONTINUITY, continuityTiming, normalizeContinuity, newContinuitySession, sourceId as continuitySourceId } from "./minimax_h3_continuity.js";
+import { CONTINUITY_DEFAULTS as DEFAULT_CONTINUITY, continuityTiming, normalizeContinuity, installSegmentGraphValidation, newContinuitySession, sourceId as continuitySourceId } from "./minimax_h3_continuity.js";
 
 let h3VaeErrorPopupInstalled = false;
 
@@ -355,6 +357,33 @@ function install(node) {
   const updateRefModActiveBadge = () => { const active = (state.refmods || []).filter(row => row.enabled !== false && row.name && Number(row.strength) !== 0).length; if (refModActiveBadge) refModActiveBadge.textContent = `${active} active`; };
   let activeRefModOverlayCleanup = null;
   let activeRefModLibraryRefresh = null;
+  let activeRefModExportCleanup = null;
+  let closeClipAssembly = null;
+  function openRefModExport() {
+    if (nodeRemoved) return;
+    activeRefModExportCleanup?.();
+    emit();
+    activeRefModExportCleanup = openDaSiWaRefModExport({
+      api, app, node, snapshot: structuredClone(state), viewUrl,
+      isRemoved: () => nodeRemoved,
+      onStatus: setStatus,
+      onSaved: async result => {
+        const response = await api.fetchApi("/dasiwa/refmods");
+        if (!response.ok) throw new Error(`Saved ${result.name}, but library refresh failed.`);
+        const entries = await response.json();
+        if (!entries.some(entry => entry.name === result.name)) {
+          throw new Error(`Saved ${result.name} was not found in the RefMod library.`);
+        }
+        refModLibrary.entries = entries;
+        refModLibrary.loaded = true;
+        refModLibrary.error = "";
+        if (!nodeRemoved) {
+          setStatus([result.message, ...(result.warnings || [])].join("\n"));
+          render();
+        }
+      },
+    });
+  }
   const onRefModReloadKey = event => {
     if (event.key.toLowerCase() !== "r" || event.ctrlKey || event.metaKey || event.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName || "")) return;
     refModLibrary.loaded = false; refModLibrary.error = "";
@@ -637,7 +666,7 @@ function install(node) {
   }
   const forgeContextKey = () => JSON.stringify([mode(), Number(node.widgets?.find(w => w.name === "duration")?.value), continuityContext(), activePrompt(),
     Number(widthWidget?.value), Number(heightWidget?.value), Number(node.widgets?.find(w => w.name === "frame_rate")?.value), ["external_width_overwrite", "external_height_overwrite"].map(name => externalCanvasInput(name)?.link ?? null),
-    state.items.map(({ id, type, value, enabled, slot, audioSlot, start, duration, trim_start, trim_end, media_mode, prompt, order, forge_role, forge_instructions, forge_keep, forge_drop, forge_subject_group, forge_label, forge_kinds, forge_who, forge_who_axis }) => ({ id, type, value, enabled, slot, audioSlot, start, duration, trim_start, trim_end, media_mode, prompt, order, forge_role, forge_instructions, forge_keep, forge_drop, forge_subject_group, forge_label, forge_kinds, forge_who, forge_who_axis })), state.refmods || [], node.properties?.dasiwaH3ForgeSubjectGroups || {}, builderState.ref]);
+    state.items.map(({ id, type, value, enabled, slot, audioSlot, start, duration, trim_start, trim_end, media_mode, prompt, order, forge_role, forge_instructions, forge_keep, forge_drop, forge_subject_group, forge_label, forge_kinds, forge_who, forge_who_axis, forge_boxes }) => ({ id, type, value, enabled, slot, audioSlot, start, duration, trim_start, trim_end, media_mode, prompt, order, forge_role, forge_instructions, forge_keep, forge_drop, forge_subject_group, forge_label, forge_kinds, forge_who, forge_who_axis, forge_boxes })), state.refmods || [], node.properties?.dasiwaH3ForgeSubjectGroups || {}, builderState.ref]);
   async function refreshContinuity() {
     const session = state.continuity?.session;
     if (!session || continuityLoading || nodeRemoved) return;
@@ -679,9 +708,10 @@ function install(node) {
     const types = new Set(), seen = new Set();
     const visit = graph => { if (!graph || seen.has(graph)) return; seen.add(graph); for (const item of graph._nodes || []) { types.add(item.type || item.comfyClass); visit(item.subgraph); } };
     visit(graph.rootGraph || graph);
-    return types.has("DaSiWaH3ContinuityAppend") && types.has("DaSiWaH3ContinuityPublish");
+    const segmentNodes = types.has("DaSiWaH3ContinuitySegmentPrepare") && types.has("DaSiWaH3ContinuitySegmentDecode");
+    return (continuityState().output_mode === "segment" ? segmentNodes : segmentNodes || types.has("DaSiWaH3ContinuityAppend")) && types.has("DaSiWaH3ContinuityPublish");
   }
-  function continuityGraphError() { setStatus("Capture unavailable: wire Append & Stage and Publish Export as shown in the continuity workflow.", true); }
+  function continuityGraphError() { setStatus(continuityState().output_mode === "segment" ? "Capture unavailable: wire Segment Prepare → optional Upscale → Segment Decode → Export → Publish." : "Capture unavailable: wire Append & Stage and Publish Export as shown in the continuity workflow.", true); }
   function selectRealMode(value) {
     if (value === "Image Inpaint" && isContinuing()) {
       clearContinuitySource(); setStatus("Continuity source cleared: Image Inpaint produces one image.");
@@ -747,6 +777,14 @@ function install(node) {
       content.append(summary);
       const checked = currentCheck();
       if (checked?.estimated_scratch_bytes) { const budget = document.createElement("div"); budget.className = "ds-h3-continuity-info"; budget.textContent = `Import temporary disk estimate: ${formatBytes(checked.estimated_scratch_bytes)} · free ${formatBytes(checked.scratch_free_bytes)}. Excludes models and cumulative export.`; content.append(budget); }
+      const output = document.createElement("select"); output.setAttribute("aria-label", "Continuity output mode");
+      output.append(new Option("Full timeline", "full"), new Option("New segment only", "segment")); output.value = c.output_mode;
+      const outputNote = document.createElement("div"); outputNote.className = "ds-h3-continuity-info";
+      const paintOutput = () => { outputNote.textContent = c.output_mode === "segment" ? "Exports only the new section, without repeating the source. Uses the same Segment Prepare/Decode workflow as Full timeline." : "Exports the source and the new section together as one video."; };
+      output.onchange = () => {
+        c.output_mode = output.value; emit(); paintOutput();
+      };
+      const outputLabel = document.createElement("label"); outputLabel.append(document.createTextNode("Output "), output); content.append(outputLabel, outputNote); paintOutput();
       const overlap = document.createElement("select"); overlap.setAttribute("aria-label", "Preferred context frames");
       for (const value of [5, 22, 39, 56, 73]) overlap.append(new Option(`${value} frames`, String(value)));
       overlap.value = String(c.overlap_frames); overlap.onchange = () => { c.overlap_frames = Number(overlap.value); emit(); render(); };
@@ -792,6 +830,16 @@ function install(node) {
     source.disabled = mode() === "Image Inpaint";
     source.onchange = () => { const [kind, id] = source.value.split(":"); if (!id) clearContinuitySource(); else if (kind === "video") { sourceRevision++; pendingResume = ""; c.source_kind = kind; c.source_video_id = id; emit(); render(); } else selectContinuitySource(id); }; row.append(source);
     button("Use latest output", () => selectContinuitySource(continuityLatest)).disabled = !continuityLatest || mode() === "Image Inpaint";
+    button("Join clips…", () => {
+      closeClipAssembly?.();
+      closeClipAssembly = openClipAssembly({ api, timeline: state,
+        onChange: assembly => { state.clip_assembly = assembly; emit(); },
+        viewUrl: (path, type = "input") => api.apiURL(`/view?filename=${encodeURIComponent(path)}&type=${type}`),
+        upload: file => uploadFile(file, status), allowNativeEditing: allowNativeTextEditing,
+        graphPrompt: () => app.graphToPrompt(), directorId: node.id,
+        isRemoved: () => nodeRemoved,
+      });
+    });
     button("Advanced", openContinuityAdvanced);
     if (active) button("Clear source", clearContinuitySource);
     row.append(badge);
@@ -1439,6 +1487,8 @@ function install(node) {
     // Clearing the Director also removes Forge drafts saved with this node.
     if (window.DaSiWaH3Forge?.clearHistory) window.DaSiWaH3Forge.clearHistory(node);
     else if (node.properties) delete node.properties.dasiwaH3ForgeHistory;
+    // The Cast cards describe the characters in those pictures, so they go too.
+    if (node.properties) delete node.properties.dasiwaH3ForgeCast;
     mutate(s => { s.items = []; s.prompt_blocks = []; if (s.continuity) s.continuity = { ...DEFAULT_CONTINUITY, session: s.continuity.session }; (s.refmods || []).forEach(row => { row.enabled = false; }); });
     updateRefModActiveBadge();
     setStatus("All media, prompts and Forge drafts cleared.");
@@ -1447,7 +1497,7 @@ function install(node) {
   // --- Reference-pack save/load ---
   const REFERENCE_PACK_MARKER = "dasiwa_minimax_h3_reference_pack";
   const VALID_MODES = ["T2VA", "I2VA", "FL2VA", "L2VA", "REF2VA", "Image Inpaint"];
-  const PORTABLE_ITEM_KEYS = ["type", "value", "media_mode", "audioSlot", "trim_start", "trim_end", "duration", "source_duration", "source_width", "source_height", "forge_role", "forge_instructions", "forge_keep", "forge_drop", "forge_subject_group", "forge_label", "forge_kinds", "forge_who", "forge_who_axis"];
+  const PORTABLE_ITEM_KEYS = ["type", "value", "media_mode", "audioSlot", "trim_start", "trim_end", "duration", "source_duration", "source_width", "source_height", "forge_role", "forge_instructions", "forge_keep", "forge_drop", "forge_subject_group", "forge_label", "forge_kinds", "forge_who", "forge_who_axis", "forge_boxes"];
   const toPortableItem = item => { const out = {}; for (const key of PORTABLE_ITEM_KEYS) if (item[key] !== undefined) out[key] = item[key]; return out; };
   const countOf = (items, type) => items.filter(i => i.type === type).length;
   // Counts by which lane an item actually occupies (accounting for A-mode and
@@ -1863,6 +1913,13 @@ function install(node) {
       { title: "Overwrite", items: dataTypeLabels.map(([id, text]) => [`overwrite:${id}`, text]) },
     ], ioSide, true, "Load", "ds-h3-io-dropdown load");
     addDropdown("", "save-picker", dataTypeLabels, id => { void saveReferencePack(id); }, false, false, null, ioSide, true, "Save", "ds-h3-io-dropdown save");
+    const exportButton = document.createElement("button");
+    exportButton.type = "button";
+    exportButton.className = "ds-h3-refmod-export-action";
+    exportButton.textContent = "Create RefMod";
+    exportButton.title = "Choose references, preview their crops and save an H3 RefMod safetensors bundle without generating a video.";
+    exportButton.onclick = openRefModExport;
+    ioSide.append(exportButton);
     const disableWhenExternal = () => { if (externalCanvas) resolutionPanel.querySelectorAll("select,input,button").forEach(control => { control.disabled = true; }); };
     const ratioOf = id => { const [w, h] = String(id).split(":").map(Number); return w && h ? w / h : 0; };
     const aspectItems = { general: [], horizontal: [], square: [], vertical: [] };
@@ -2083,7 +2140,11 @@ function install(node) {
   // H3 Forge (js/minimax_h3_forge.js) reads the timeline from here and writes
   // its result back through apply(), so the builder fields, the Simple box and
   // the hidden widgets all update the same way a typed edit does.
-  const forgeItems = () => activeItems().filter(item => !item._audioEcho && !isLockedSlot(item)).map(item => ({ ...item, lane: laneForItem(item) }));
+  // What this mode uses, as the timeline shows it: every enabled item in
+  // REF2VA, only the frame slots' pictures in I2VA / FL2VA / L2VA, nothing in
+  // T2VA. Media left on the timeline from another mode stays hidden, and so
+  // stays out of Forge's request.
+  const forgeItems = () => displayedItems().filter(item => !item._audioEcho && !isLockedSlot(item)).map(item => ({ ...item, lane: laneForItem(item) }));
   const forgeRefs = () => {
     const c = continuityContext();
     if (c && (mode() !== "REF2VA" || !c.use_references)) return [];
@@ -2093,7 +2154,7 @@ function install(node) {
       if (!entry) continue; // Missing files are also skipped by the Director backend.
       const kinds = Array.isArray(entry.kinds) && entry.kinds.length ? entry.kinds : [entry.kind];
       kinds.forEach((kind, member) => {
-        if (["image", "video", "audio"].includes(kind)) refs.push({ id: `refmod-${row.slot}-${row.name}-${member}-${kind}`, kind, role: kind === "video" ? "motion" : "subject", stream: kind === "video" ? "video" : undefined, instructions: String(row.description || entry.description || ""), saved_reference: true });
+        if (["image", "video", "audio"].includes(kind)) refs.push({ id: `refmod-${row.slot}-${row.name}-${member}-${kind}`, kind, role: kind === "video" ? "motion" : "subject", stream: kind === "video" ? "video" : undefined, instructions: String(entry.members?.[member]?.description ?? (row.description || entry.description || "")), saved_reference: true });
       });
     }
     return refs;
@@ -2139,7 +2200,7 @@ function install(node) {
       for (const key of ["forge_role", "forge_instructions", "forge_keep", "forge_drop", "forge_subject_group", "forge_label"]) if (typeof patch[key] === "string") item[key] = patch[key];
       // The picture buttons' extras: empty means the single label says it all,
       // and is removed rather than stored, so the item reads as it always did.
-      for (const key of ["forge_kinds", "forge_who", "forge_who_axis"]) if (typeof patch[key] === "string") { if (patch[key]) item[key] = patch[key]; else delete item[key]; }
+      for (const key of ["forge_kinds", "forge_who", "forge_who_axis", "forge_boxes"]) if (typeof patch[key] === "string") { if (patch[key]) item[key] = patch[key]; else delete item[key]; }
       emit(); return true;
     },
     existingDefinitions: () => isContinuing() ? node.__dasiwaH3Continuity.existingDefinitions() : { text: "", warning: "" },
@@ -2197,12 +2258,14 @@ function install(node) {
   node.onRemoved = function (...args) {
     nodeRemoved = true;
     closeContinuityAdvanced?.();
+    closeClipAssembly?.();
     window.clearTimeout(checkTimer); checkAbort?.abort();
     window.removeEventListener("dasiwa-h3-field-resized", onFieldResized);
     window.DaSiWaH3Forge?.close?.(node);
     closePreview(true);
     closePromptNumberPopover?.();
     activeRefModOverlayCleanup?.();
+    activeRefModExportCleanup?.();
     document.removeEventListener("keydown", onRefModReloadKey);
     api.removeEventListener?.("df_h3_continuity_saved", onContinuitySaved);
     window.clearInterval(node.__dasiwaH3LengthPoll);
@@ -2215,6 +2278,7 @@ function install(node) {
 }
 
 installH3VaeErrorPopup();
+installSegmentGraphValidation(app);
 
 app.registerExtension({
   name: "DaSiWa.MiniMaxH3Director",
