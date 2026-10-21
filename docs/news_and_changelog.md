@@ -2,9 +2,20 @@
 
 Collection-wide news and change history for the DaSiWa Custom Nodes — one place to see what changed across every node. Per-node deep dives (UI guides, wiring, options) stay in their own docs, linked from the README.
 
-This changelog covers **2026-07-05 → 2026-10-16**. Older history lives in the git log. Entries within each section are listed **newest first**.
+This changelog covers **2026-07-05 → 2026-10-21**. Older history lives in the git log. Entries within each section are listed **newest first**.
 
 ## News
+
+- **Enhanced Video Combine: Auto outputs AV1 in MP4 (0.5.33):** Auto now prefers 8-bit AV1 inside MP4 with faststart, so browser tabs and streaming seek immediately; VP9 → WebM and H.264 → MP4 stay as automatic fallbacks and explicit codec/container picks are untouched. Auto audio is AAC. The redundant `Help` button under the preview is gone — the `?` on the node title opens the same dialog.
+- **Seed Control: poller stops with the node (0.5.33):** deleting a Seed Control node now clears its external-socket poll interval instead of leaking it for the rest of the session.
+
+- **Tiled Diffusion (Image) (0.5.32):** new MODEL patch node for ordinary image checkpoints. Every sampling step denoises overlapping tiles (default 1024 px, 128 px overlap) and blends the predictions with positive pyramid weights, so SD/SDXL/Flux-family models sample canvases far larger than their native size without seams. Written from the pack's own H3 tiled sampler; ControlNet is not supported. [Details →](tiled_diffusion.md)
+- **Wildcard build over HTTP (0.5.31):** `POST /dasiwa/wildcard-preset-prompt-builder/build` takes the node's rules (`style`, `seed`, `reroll`, `token_budget`, `selection_state`) and returns the resolved positive/negative strings, so apps outside the graph such as DEAS can hand the picked wildcards to the Prompt Writer.
+- **Metadata Image Saver: model hash cache survives restarts (0.5.31):** the auto-detected model/LoRA SHA256 is stored in `user/dasiwa_model_hashes.json` (keyed by path, size and mtime), so a 26 GB model is hashed once (~18 s) instead of after the last sampling step of the first image of every backend start.
+
+- **Prompt Writer over HTTP (0.5.30):** `POST /dasiwa/llm/write` runs the LLM Prompt Writer's dialects (Anima, Illustrious, Krea2, Wan 2.2, LTX 2.3, YuE2) with the H3 Forge's model picker and backends, including vision on input- or output-folder pictures (`name [output]`, as LoadImage), so apps outside the graph such as DEAS reuse the same guides and clean-up. The Forge model list now also returns the H3 durations.
+
+- **Metadata Image Saver: LoRA hashes and detected sampler values (0.5.29):** the `parameters` block now carries A1111 `Lora hashes: "name: autov2"` for every detected LoRA, because civitai.com links resources only by hash, never by name. Fix: auto-detected Steps, CFG and Seed from the linked sampler were overwritten by the manual defaults (`0`) and saved as `Steps: 0, CFG scale: 0.0, Seed: 0`; `0` now means "prefer auto-detect" as documented.
 
 - **Sample-exact Opus segment export (0.5.28):** Segment Decode carries the exact segment interval into Enhanced Video Combine. Opus resamples H3 audio directly to 48 kHz, and the exporter corrects only the bounded sample-grid rounding remainder before encoding. Publish keeps its strict duration checks; ordinary audio without a segment interval is not stretched to video length. No workflow rewiring is needed.
 
@@ -184,6 +195,10 @@ Quick reference for the version bumps inside this window, newest first:
 
 | Version | Date | Headline |
 |---|---|---|
+| 0.5.32 | 10-19 | New **Tiled Diffusion (Image)** MODEL patch: per-step overlapping-tile sampling for SD/SDXL/Flux-family image models |
+| 0.5.31 | 10-18 | `POST /dasiwa/wildcard-preset-prompt-builder/build`: resolved wildcard prompts for apps outside the graph; Metadata Image Saver model hash cache survives restarts |
+| 0.5.30 | 10-18 | `POST /dasiwa/llm/write`: Prompt Writer dialects on the Forge backends for apps outside the graph |
+| 0.5.29 | 10-17 | Metadata Image Saver: `Lora hashes` for Civitai resource linking; detected Steps/CFG/Seed no longer overwritten by `0` defaults |
 | 0.5.28 | 10-16 | Exact H3 segment boundaries through Opus export; native 48-kHz Opus input and strict Publish checks |
 | 0.5.27 | 10-16 | Continuity validates compiled subgraphs and bypasses; clearer Advanced output hints |
 | 0.5.26 | 10-16 | Join Clips: opt-in lossless video copy with automatic re-encode fallback |

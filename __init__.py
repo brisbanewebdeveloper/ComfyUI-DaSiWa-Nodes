@@ -32,6 +32,7 @@ if __package__:
         MiniMaxH3SequenceSegment,
     )
     from .nodes.nodes_minimax_h3_tiled_upscale import DaSiWaH3TiledUpscale
+    from .nodes.nodes_tiled_diffusion import DaSiWaTiledDiffusion
     from .nodes import nodes_system_monitor
     from .nodes import about  # registers /dasiwa/version route
     from .nodes import input_images  # registers /dasiwa/input-images route
@@ -79,6 +80,7 @@ if __package__:
         "DaSiWaMiniMaxH3SequencePlan": MiniMaxH3SequencePlan,
         "DaSiWaMiniMaxH3SequenceExecutor": MiniMaxH3SequenceExecutor,
         "DaSiWaH3TiledUpscale": DaSiWaH3TiledUpscale,
+        "DaSiWaTiledDiffusion": DaSiWaTiledDiffusion,
     }
 
     NODE_DISPLAY_NAME_MAPPINGS = {
@@ -119,6 +121,7 @@ if __package__:
         "DaSiWaMiniMaxH3SequencePlan": "DaSiWa MiniMax H3 Sequence Plan",
         "DaSiWaMiniMaxH3SequenceExecutor": "DaSiWa MiniMax H3 Sequence Executor",
         "DaSiWaH3TiledUpscale": "MiniMaxH3 Enhanced Upscale",
+        "DaSiWaTiledDiffusion": "Tiled Diffusion (Image)",
     }
     log_startup_summary(len(NODE_CLASS_MAPPINGS))
 else:

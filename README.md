@@ -57,6 +57,12 @@ One node that upscales a completed MiniMax H3 video/audio latent and refines it 
 
 ---
 
+### 🧩 Tiled Diffusion (Image)
+
+MODEL patch for SD/SDXL/Flux-family image checkpoints: every sampling step denoises overlapping tiles (default 1024 px, 128 px overlap) and blends them with positive pyramid weights, so a model samples canvases far larger than its native size without seams. Wire it between the loader and the sampler; ControlNet is not supported. [Details →](docs/tiled_diffusion.md)
+
+---
+
 ### MiniMaxH3 Continuity • Segment Prepare
 
 - **Inputs:** sampler `LATENT` and the matching Guide `continuity_context`; select **New segment only** in Director Advanced.
@@ -236,7 +242,7 @@ The **Advanced LoRA Loader** is a 10-slot stacker for ordinary image/video LoRAs
 The **DaSiWa Metadata Image Saver** ensures your images are fully compatible with Civitai, Hugging Face, and other galleries by embedding A1111-style metadata. It automatically detects LoRAs used in the workflow and supports dynamic filenames.
 
 - **Civitai Compatibility:** Writes the standard `parameters` block for auto-parsing of prompts and resources.
-- **LoRA Detection:** Scans your workflow and appends `<lora:name:weight>` triggers automatically.
+- **LoRA Detection:** Scans your workflow and appends `<lora:name:weight>` triggers plus `Lora hashes` (v0.5.29) — Civitai links LoRAs and checkpoints only by hash.
 - **WebP Support:** Full "Drag-and-Drop" workflow reconstruction support for both PNG and WebP formats.
 - **Dynamic Filenames:** Use placeholders like `%seed%`, `%date%`, `%model%`, `%width%`, and `%height%`.
 - **Privacy:** Toggle workflow JSON embedding to share images without exposing your full graph.
@@ -255,10 +261,10 @@ Converts an `IMAGE` batch into a high-quality video with optional `AUDIO` muxing
 
 ![DaSiWa Enhanced Video Combine](assets/DaSiWa-Enhanced-Video-Combine.png)
 
-- **Codecs:** Auto (AV1 → VP9 → H.264), or explicit AV1 / VP9 / H.264 / H.265(HEVC). Hardware-first encoder chain (NVENC → QSV → AMF → VAAPI → software); mandatory H.264/MP4 fallback.
+- **Codecs:** Auto (AV1/MP4 → VP9/WebM → H.264/MP4), or explicit AV1 / VP9 / H.264 / H.265(HEVC). Hardware-first encoder chain (NVENC → QSV → AMF → VAAPI → software); mandatory H.264/MP4 fallback.
 - **PyAV-native encoding (v0.4.40):** Encoding, audio muxing, metadata, animated outputs, and preview transcoding run through PyAV 18 and its bundled FFmpeg libraries without launching external processes. Hardware encoders are tried first and failed or unavailable devices fall back to software encoders.
 - **Seekable previews (v0.4.40):** Every generated video receives one-second keyframes. MP4 outputs use fast-start metadata. AV1, VP9, HEVC, 10-bit, and other compatibility previews are cached as ordinary H.264/AAC files served with HTTP byte-range support, so browsers can pause and scrub reliably. Downloads remain the unchanged original codec/container.
-- **Containers:** Auto-selects per codec (WebM/MKV/MP4 for AV1/VP9; MP4/MKV for H.264/H.265).
+- **Containers:** Auto-selects per codec (MP4 with faststart for AV1/H.264; WebM for VP9; MP4/MKV for explicit H.264/H.265).
 - **Animated images:** Animated AVIF (GPU AV1 or software) and Animated WebP (`libwebp_anim`). Looping, no audio.
 - **Transparency (v0.5.25):** RGBA batches (for example from the Qwen Image 2.1 VAE) keep their alpha channel in Animated WebP and in VP9 WebM/MKV. Alpha needs the CPU encoders (`libwebp`, `libvpx-vp9`, 8-bit); every other format drops alpha.
 - **Bit depth & quality:** Auto-detects 8-bit vs 10-bit source precision; Auto codec forces 8-bit 4:2:0. CRF/CQ-based quality slider (default 20).
