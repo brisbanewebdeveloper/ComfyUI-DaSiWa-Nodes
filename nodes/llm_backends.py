@@ -13,6 +13,7 @@ from urllib import parse as urlparse
 from urllib import request as urlrequest
 
 from .helper_logging import log_dasiwa
+from .llm_network import open_llm_url
 
 IMAGE_MAX_EDGE = 1024
 NUM_PREDICT = 3500
@@ -315,7 +316,7 @@ def _is_this_machine(url):
 def _http(url, payload=None, timeout=10, headers=None):
     data = json.dumps(payload).encode() if payload is not None else None
     req = urlrequest.Request(url, data=data, headers={"Content-Type": "application/json", **(headers or {})})
-    with urlrequest.urlopen(req, timeout=timeout) as resp:
+    with open_llm_url(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode() or "{}")
 
 
@@ -331,7 +332,7 @@ def _stream_lines(url, payload, timeout, cancel, headers=None):
     during the prompt read before the first token, as soon as one arrives.
     """
     req = urlrequest.Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", **(headers or {})})
-    with urlrequest.urlopen(req, timeout=timeout) as resp:
+    with open_llm_url(req, timeout=timeout) as resp:
         for raw in resp:
             if cancel is not None and cancel.is_set():
                 raise ForgeError("cancelled", CANCELLED)
@@ -484,7 +485,7 @@ class OpenAICompatible:
         try:
             req = urlrequest.Request(f"{self.root}/api/models/unload/{urlparse.quote(name, safe='')}", data=b"{}",
                                      headers={"Content-Type": "application/json", **self.headers})
-            with urlrequest.urlopen(req, timeout=30) as resp:
+            with open_llm_url(req, timeout=30) as resp:
                 return 200 <= resp.status < 300
         except Exception:
             return False
