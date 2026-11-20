@@ -1,6 +1,6 @@
 # DaSiWa Custom Nodes Collection
 
-A high-performance collection of custom nodes for ComfyUI, optimized for video workflows, resolution management, and logic control. Its installed version is shown in **ComfyUI → Settings → About**.
+Custom nodes for ComfyUI covering MiniMax H3 video/audio authoring, continuity and latent refinement, RTX enhancement, LLM prompting, media export, resolution management and workflow utilities. Its installed version is shown in **ComfyUI → Settings → About**.
 
 Use **ComfyUI → Settings → Other → DaSiWa → ...** to enable or disable extra settings.
 
@@ -46,7 +46,7 @@ One node that upscales a completed MiniMax H3 video/audio latent and refines it 
 
 - Independent `spatial_tiling` (diffusion) and `temporal_chunking` (upscale + refinement), both on by default. Refinement uses tile-local H3 coordinates and a preferred automatic layout capped at 2.1 MP per tile. If that layout cannot fit the memory estimate, smaller spatial tiles are planned down to the existing 512px floor; no additional tile controls or wiring are needed.
 - **Memory Planning** defaults on with a **Memory Reserve (%)** slider: 0–100%, in 5-point steps, default 5% after device/model reserves. Off bypasses estimated diffusion-budget rejection at your own OOM risk, without disabling tiling/chunking, ComfyUI memory management or host RAM checks. The legacy MB cap is hidden but preserved for saved/API workflows. A single full-canvas tile uses native sampling; appended inputs preserve existing widget slots. The aggressive default is not a VRAM guarantee and can change automatic plans and seeded results.
-- Learned safetensors upscaling from `models/latent_upscale_models/`, or `interpolation`; no automatic choice, no fallback.
+- Learned safetensors upscaling from `models/latent_upscale_models/` (H3 3D `3d_conv_v1` or 2D `2d_conv_v1` with `upscale_sharpness` tier 1–6; an installed 2D checkpoint is the default), or `interpolation`; no runtime fallback.
 - Optional **Spike Guard**, default off: detects and softly corrects unusually strong local latent deviations after learned upscale, before refinement. Separate detection threshold, correction strength and artifact-pattern direction controls; experimental, checkpoint-specific and not a general image-quality fix.
 - Factor-only scaling (default **2.0**), refinement defaults CFG 1, 1 step, denoise 0.2 (`0` skips refinement). Native packed video/audio `LATENT` output; the original audio stream is returned unchanged.
 - Optional Director guide + H3 video VAE re-encode endpoint images at the enlarged resolution; works without a Director.
@@ -54,6 +54,29 @@ One node that upscales a completed MiniMax H3 video/audio latent and refines it 
 - Continuity: keep Append & Stage before the upscaler and feed it the cumulative latent.
 
 [Upscaler wiring, sockets, checkpoint selection and limits →](docs/minimax_h3_tiled_upscale.md) · [Continuity setup, source import and timing →](docs/h3_continuity.md)
+
+### 🔍 MiniMaxH3 • Hi-Res Regenerate
+
+The [Open-H3-Regenerate-2K](https://huggingface.co/Efficient-Large-Model/Open-H3-Regenerate-2K) refine recipe as one node: learned latent upscale to **1080P / 2K / 4K**, then by default three Euler steps at CFG 1 on the published sigmas with the refiner LoRA. It runs on the Enhanced Upscale core, so tiling, temporal windows, Continuity, Director endpoints and the original audio behave the same.
+
+- The LoRA is patched onto a clone of the connected model only; the generation chain stays untouched. Connect the plain H3 model: the merged LoRA already contains LightX2V Turbo and LMS Sharp.
+- The published LoRA has Diffusers keys and is rejected with a hint; convert it to native H3 keys first (DaSiWa Quant Station **Diffusers → H3**, exact or SVD).
+- Near-16:9 drafts get the reference grid (1344×768 → 2560×1440); other aspects keep their aspect at the target's short side. 1080P/4K are computed at 1088/2176 rows like the reference, 4K goes through 2K.
+
+- **Original target:** regenerate at the incoming draft’s exact resolution, without a learned upscaler or resize; the selected CFG-1 refinement still applies. Details can change even though the canvas does not.
+- **Refine strength (`denoise`):** 0–1, default **1** keeps all three published steps. Lower values use the native schedule tail with rounded step counts (`0`/`0.05`: none, `0.2`: one, `0.5`: two). Zero-step tails skip diffusion, not upscaling; LoRA strength is independent and setting it to zero does not disable refinement.
+- **2D sharpness:** tiers **1–6**, default **1** = most faithful, **6** = sharpest with slightly more color shift. Ignored by the 3D upscaler, interpolation and **Original** target.
+- **Wiring:** completed sampler AV latent → Hi-Res Regenerate → AV decode → video exporter; connect the plain H3 model and positive conditioning to Hi-Res Regenerate.
+- **Defaults:** 2K target, LoRA strength 1, denoise 1, sharpness tier 1, three Euler steps at CFG 1; spatial tiling on. Outputs the refined AV latent and a text plan, not an encoded video.
+- **Processing logs:** LoRA preparation, latent-upscale passes/windows and refinement windows report actual starts, completions, failures or interruption. DEAS 0.2.29 can show these phases under the owning job with node pack 0.5.51; missing telemetry does not change the result.
+
+[Hi-Res Regenerate details →](docs/minimax_h3_tiled_upscale.md#hi-res-regenerate-preset)
+
+---
+
+### 🧮 beta57 scheduler
+
+Adds the `beta57` scheduler (core beta with alpha 0.5 / beta 0.7) to every KSampler/BasicScheduler list — no node to wire, no extra dependency. Pairs with core `res_multistep`. [Details →](docs/extra_samplers.md)
 
 ---
 
@@ -131,6 +154,15 @@ One `IMAGE` batch in, one `IMAGE` batch out. Choose native **RIFE / FILM** (defa
 - Visible seams may remain with incompatible motion or scene changes; residual temporal discontinuities are logged.
 
 [Usage, model compatibility and references →](docs/seamless_loop.md)
+
+### 🌀 MiniMax H3 De-rope
+
+Fixes H3's fast-motion smear after generation: the baseline latent's own jerk profile picks the hot spans, those frames are held, the slowed clip is re-rendered at partial denoise and the original clock is recovered by exact frame selection. Two nodes (*De-rope Prepare*, *De-rope Recover*), ported from MATLOWAI's MAINodes Motion Lab with bit-identical hold planning.
+
+- **Optional static-background preservation (default OFF):** connect original decoded frames to Recover's `baseline`, then enable `keep_background`. Motion and meaningful pose changes use the second pass; static regions retain baseline detail. Broad camera/scene changes fall back to full de-rope.
+- **Unchanged timing/audio:** exact frame selection and the existing IMAGE output; combine with the original baseline audio. No extra model or dependency.
+
+[Usage, presets and second-pass settings →](docs/minimax_h3_derope.md)
 
 ---
 

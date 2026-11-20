@@ -56,7 +56,7 @@ Required:
 | `conditioning` | `CONDITIONING` | Connection. The initial render's conditioning. |
 | `latent` | `LATENT` | Connection. Native H3 packed video+audio latent (`[1,24,T,H/16,W/16]` video + `[1,32,2,A]` audio). |
 | `scale` | FLOAT | Default **2.0**, range 1.0–8.0, step 0.1. Factor only; target = source × factor rounded to the 32-pixel grid. |
-| `upscale_model` | combo | `interpolation` or a checkpoint filename from `models/latent_upscale_models/`. No automatic choice, no fallback. |
+| `upscale_model` | combo | `interpolation` or a checkpoint filename from `models/latent_upscale_models/`: the 3D (`3d_conv_v1`) or 2D (`2d_conv_v1`) release, detected from the weights. A new node defaults to an installed 2D checkpoint; no runtime fallback. |
 | `steps` | INT | Default **1**, range 1–100. |
 | `denoise` | FLOAT | Default **0.2**, range 0–1, step 0.01. `0` skips diffusion entirely. |
 | `seed` | INT | Default 0, full 64-bit range, generate-after-run supported. |
@@ -77,6 +77,7 @@ Optional:
 | `noise` | `NOISE` | Overrides the internal seed-based noise when connected. |
 | `continuity_context` | `DF_H3_CONTINUITY_CONTEXT` | The Director Guide's `continuity_context`. Enables cumulative-timeline continuation handling. |
 | `upscale_precision` | combo | `auto` (default), `bf16`, `fp16`, `fp32`. Learned latent-upscaler only. |
+| `upscale_sharpness` | INT | 1–6, default **1** (most faithful). 2D checkpoint only; 3D and interpolation ignore it. Appended last, so saved workflows keep their slots. |
 | `continuity_soft_refine` | BOOLEAN | Default **off**. Active Continuity only. |
 | `continuity_mask_strength` | FLOAT | Default **1.0**, range 0–1, step 0.05. Used only with soft refine on an active continuation. |
 | `spatial_tiling` | BOOLEAN | Default **on**. Spatial diffusion tiles; off uses the full target canvas. |
@@ -141,8 +142,9 @@ Existing workflow node IDs are preserved; only the visible display name changes.
 - `continuity_soft_refine`: opt-in, default **off**. Only active continuation with `continuity_context` and diffusion refinement uses it. A globally indexed smoothstep mask ramps video refine strength across the existing source-tail overlap, reaching full strength at the new section. It does not extend the overlap, touch audio, or perform RGB color matching.
 - `continuity_mask_strength`: 0–1, default **1**. 0 reproduces the hard mask; 1 applies the full ramp; intermediate values mix hard and smooth masks. Start at 1 and compare against off using the same latent/seed. A minimal overlap offers fewer temporal tokens for smoothing. Without active continuation, or at `denoise = 0`, the feature has no effect. The plan report shows `soft_refine_mask=off` or the active strength. This may reduce refinement-induced light/color steps but cannot guarantee a flicker-free join.
 - `scale`: defaults to 2×, derived from the actual input latent canvas, not unrelated Director widgets. Target dimensions are always source dimensions × factor, rounded to the required 32-pixel grid; there are no exact-size overrides. Neither target dimension may shrink.
-- `upscale_model`: explicitly select an H3 latent-upscaler checkpoint filename or `interpolation` for bilinear spatial latent resizing without an upscaler network. There is no automatic model choice or fallback. A missing selected checkpoint raises an error instead of switching methods. Both methods are followed by diffusion refinement when `denoise > 0`.
+- `upscale_model`: explicitly select an H3 latent-upscaler checkpoint filename or `interpolation` for bilinear spatial latent resizing without an upscaler network. A new node preselects an installed 2D checkpoint; there is no runtime fallback. A missing selected checkpoint raises an error instead of switching methods. Both methods are followed by diffusion refinement when `denoise > 0`.
 - `steps`, `denoise`, `seed`: internal refinement controls. Defaults are 1 step and denoise 0.2. `denoise=0` skips diffusion and the endpoint re-encode, returning the upscaled latent with the original audio.
+- `upscale_sharpness`: sharpness tier of the 2D release. Tier 1 has the lowest latent error and roughly matches the 3D release's look; higher tiers add sharpness at a small cost in PSNR and color shift (upstream: grad ratio 0.95 at t1 to 1.62 at t6). The plan line shows `sharpness=tN`, or `n/a (no tiers)` for the 3D checkpoint. Which release to pick: 2D for general use and any scale; 3D only at its trained scales 2×/2.25×/2.5×/4× (upstream measurements, not re-verified here). The 2D network runs every layer per frame except its temporal convolutions, so temporal windows with the 24-token halo equal a full-clip pass; with 3D they remain an approximation. Spike Guard was tuned on 3D and is not validated for 2D.
 - `upscale_precision`: `auto`, `bf16`, `fp16`, or `fp32` for the learned latent-upscaler only. Auto uses ComfyUI hardware/backend policy and global precision flags (including force-fp16), with FP32 on CPU. Explicit modes cast weights and computation to the selected dtype without silently falling back; unsupported operations may fail on your backend. The incoming diffusion model and VAE are unchanged; interpolation does not use this setting. The plan reports the actual learned-upscaler dtype.
 - `cfg`: defaults to 1. Values other than 1 require `negative` conditioning.
 - `sampler_name` and `scheduler`: native sampler/schedule selections (defaults `euler`, `simple`). Optional connected `sampler` and `noise` objects override the internal equivalents. The native `CFGGuider` runs on a model-scoped clone with a tiled wrapper only for actual spatial splits; positive/negative conditioning and existing model patches remain active. There is no external `GUIDER` input. Sigmas are always generated internally from this node's scheduler, steps and denoise; there is no external `sigmas` input. The same sampler can be shared with the initial render without reusing its full-denoise schedule.
@@ -192,6 +194,47 @@ A small exposure or color change at the join can originate in the continuation g
 - In the continuation prompt, ask for consistent exposure, white balance and lighting at the seam; avoid an unintended lighting transition in the next action. This is guidance, not a hard color lock.
 
 Use a fixed seed for these comparisons. More diffusion steps or higher CFG are not an established fix. A representative output comparison is required before attributing the flicker or claiming it solved.
+
+## Hi-Res Regenerate preset
+
+`MiniMaxH3 • Hi-Res Regenerate` (`DaSiWaH3HiResRegenerate`) reproduces the refine stage of [NVlabs Open-H3-Regenerate-2K](https://github.com/NVlabs/Sana/tree/sol-engine/models/Open-H3-Regenerate-2K) (`open_h3/pipeline.py`, `open_h3/sigmas.py`) using the Enhanced Upscale core. It is a separate optional node, not a mode on Enhanced Upscale; it outputs a packed AV latent and a text plan, not an encoded video. The shared implementation adds tiled/chunked execution and preserves source audio, so this is an adaptation of the recipe, not a claim of identical rendered output:
+
+### Setup and wiring
+
+1. Put the converted native-H3 refiner LoRA in `ComfyUI/models/loras/` and the learned upscaler checkpoint in `ComfyUI/models/latent_upscale_models/`. The original [published LoRA](https://huggingface.co/Efficient-Large-Model/Open-H3-Regenerate-2K) needs conversion first; select the converted file, not the Diffusers original.
+2. Connect the completed sampler's packed video/audio `LATENT` to `latent`, the plain H3 `MODEL` to `model`, and the positive H3 `CONDITIONING` to `conditioning`. Do not add Turbo/Sharp again to the refinement model; they are already merged into the refiner LoRA.
+3. Connect the returned `latent` to your AV decode chain, then send decoded frames and audio to the exporter. For Director endpoints, also connect `director_guide` and the H3 video `vae`; `start_image` provides an explicit first-frame override.
+4. With Continuity, assemble before refinement and connect the matching `continuity_context`; keep the [existing Segment Prepare/Decode or Append & Stage order](h3_continuity.md#which-option-to-use).
+
+Defaults are **2K**, **strength 1**, **seed 0** and **spatial tiling on**. The learned-upscaler picker prefers an installed 3D checkpoint, then 2D, then `interpolation`; interpolation is not the learned reference recipe. Full-canvas refinement with tiling off needs more VRAM. Temporal windows and memory planning use the shared core defaults; this node does not expose Enhanced Upscale's full control set.
+
+### Regenerate only at input resolution
+
+Target **Original** (0.5.52) keeps the incoming packed video latent’s exact spatial dimensions and applies only the refiner LoRA’s pinned three Euler steps at CFG 1. The `upscale_model` widget remains in its original serialized position but is ignored for this target; no learned upscaler is loaded and no resize is performed. Audio still passes through unchanged, and Continuity protection and optional endpoint conditioning use that same canvas. LoRA and refinement telemetry remain active; no upscale operation is reported for this mode. Original refers to this node’s input draft, not necessarily the source reference picture. Regeneration can reinterpret details; unchanged resolution is not pixel-preserving enhancement.
+
+Existing 1080P/2K/4K targets and the 2K default remain unchanged. To use this mode in DEAS, select **Regenerate only, keep input resolution** in H3 Hi-Res Regenerate’s target selector (DEAS 0.2.30).
+
+### Processing diagnostics
+
+From node pack 0.5.51, Hi-Res Regenerate reports `lora`, `latent-upscale` and `refine` at their actual operation boundaries. Upscale records include source/target pixel dimensions, resolution-pass index (4K via 2K) and temporal-window index/count. Refinement records include the window, three steps, CFG 1 and whether spatial splitting is actually used. Protected Continuity-only prefix windows are not reported as refined. Timings are wall time at these call boundaries, not isolated GPU benchmarks; normal ComfyUI sampling progress remains unchanged.
+
+Records distinguish started/completed/failed/cancelled; failures and cancellation preserve the original exception and cleanup. New phase records omit prompt, seed, filenames and exception payloads; existing plan/raw backend output is not generally anonymized. The executor's prompt/node IDs scope directed `dasiwa_h3_regenerate_stage` events; DEAS 0.2.29 associates them with its job. Without execution context/client ownership, only local logs are written, never a broadcast. WebSocket failures leave generation unaffected and retain local logs. Older DEAS versions ignore these optional events; older node packs provide graph-level logging only.
+
+### Recipe and differences
+
+| Step | Reference | This node |
+|---|---|---|
+| Upscale | author 3D latent upscaler to the target grid; above 2K via 2K | same; the `3d_conv_v1` checkpoint is the default choice, 2D and `interpolation` stay selectable |
+| Targets | 768P draft → 1920×1088 / 2560×1440 / 3840×2176, centre crop to 1080/2160 rows after decode | same grids; crop after decode if you need exactly 1080/2160 rows |
+| Refine | Euler, CFG 1, sigmas `0.909375, 0.857143, 0.666667, 0`, start `(1-σ₀)·upscaled + σ₀·noise` | same, pinned; scheduler, steps, denoise and the model shift do not apply |
+| LoRA | merged refiner + LightX2V FL2VA Turbo + LMS Sharp, strength 1 | `lora_name` + `strength` on a model clone; needs native H3 keys |
+| Audio | fixed encoded silence | the draft's own audio, returned unchanged |
+
+Inputs: `model`, `conditioning`, `latent`, `lora_name`, `strength` (default 1), `upscale_model`, `target` (default 2K), `seed`; optional `director_guide`, `vae`, `start_image`, `noise`, `continuity_context`, `spatial_tiling` (default on; off samples the full canvas like the reference). There is no `negative` input because CFG is fixed at 1.
+
+Aspect rule: drafts within 5 % of 16:9 get the exact 16:9 grid (orientation kept); other drafts keep their aspect at the target's short side (e.g. 768×768 → 1440×1440 at 2K). The node rejects a LoRA with Diffusers keys (ComfyUI would otherwise skip every key without an error and run without the refiner) and a LoRA that matches no layer. Masked latents, ControlNet conditioning and non-native models are rejected by the shared core.
+
+Model choice: the LoRA was trained on the FL2VA base; behaviour on Ref2VA and fine-tunes is not verified yet. Licence: the refiner LoRA follows the MiniMax H3 Community License; the merged Turbo and Sharp parts keep their own licences.
 
 ## Credits and reference implementations
 

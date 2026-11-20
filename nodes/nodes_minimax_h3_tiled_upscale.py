@@ -17,6 +17,10 @@ def target_size(video, scale):
         raise ValueError('H3 upscale scale must be finite and at least 1.')
     w = int(round(video.shape[-1] * 16 * scale / 32)) * 32
     h = int(round(video.shape[-2] * 16 * scale / 32)) * 32
+    return checked_size(video, w, h)
+
+
+def checked_size(video, w, h):
     if w < 32 or h < 32 or w % 32 or h % 32:
         raise ValueError('H3 target dimensions must be positive multiples of 32 pixels.')
     if w < video.shape[-1] * 16 or h < video.shape[-2] * 16:
@@ -166,6 +170,9 @@ def refinement_memory_budget(model, device, memory_budget_mb):
     # dynamic residency on demand. Never count unrelated CUDA allocations.
     dependencies = {id(p.model) for p in model.model_patches_models()}
     for patcher in [model, *mm.loaded_models()]:
+        # Core's loaded-model weakrefs can outlive their patchers.
+        if patcher is None:
+            continue
         identity = id(patcher.model)
         if identity not in seen and identity not in dependencies and patcher.current_loaded_device() == device:
             available += int(patcher.loaded_size())
@@ -207,10 +214,13 @@ class DaSiWaH3TiledUpscale:
     def INPUT_TYPES(cls):
         import comfy.samplers
         from .h3_latent_upscale import upscale_model_names
+        names = upscale_model_names()
+        # Prefer the 2D release (better on 32/36 scales, sharpness tiers) when installed.
+        preferred = next((n for n in names if '2d_conv' in n.replace('\\', '/').rsplit('/', 1)[-1].lower()), 'interpolation')
         return {'required': {
             'model': ('MODEL',), 'conditioning': ('CONDITIONING',), 'latent': ('LATENT',),
             'scale': ('FLOAT', {'default': 2.0, 'min': 1.0, 'max': 8.0, 'step': 0.1}),
-            'upscale_model': (['interpolation'] + upscale_model_names(),),
+            'upscale_model': (['interpolation'] + names, {'default': preferred}),
             'steps': ('INT', {'default': 1, 'min': 1, 'max': 100}),
             'denoise': ('FLOAT', {'default': 0.2, 'min': 0.0, 'max': 1.0, 'step': 0.01}),
             'seed': ('INT', {'default': 0, 'min': 0, 'max': 0xffffffffffffffff, 'control_after_generate': True}),
@@ -248,6 +258,9 @@ class DaSiWaH3TiledUpscale:
             'memory_reserve_pct': ('FLOAT', {'default': 5.0, 'min': 0.0, 'max': 100.0, 'step': 5.0, 'display': 'slider',
                 'display_name': 'Memory Reserve (%)',
                 'tooltip': 'Workspace reserve after device and model reservations. Default 5% is aggressive, not a VRAM guarantee. 0% still enforces explicit estimated costs; 100% leaves no refinement budget. Ignored when Memory Planning is off.'}),
+            'upscale_sharpness': ('INT', {'default': 1, 'min': 1, 'max': 6, 'step': 1,
+                'display_name': 'Upscale Sharpness (2D tier)',
+                'tooltip': 'Sharpness tier of the 2D learned upscaler (2d_conv_v1): 1 = most faithful (default, lowest error), 6 = sharpest with slightly more color shift. Ignored by the 3D upscaler and interpolation, which have no tiers.'}),
         }}
 
     @torch.inference_mode()
@@ -259,7 +272,11 @@ class DaSiWaH3TiledUpscale:
                 continuity_soft_refine=False, continuity_mask_strength=1.0,
                 spatial_tiling=True, temporal_chunking=True,
                 spike_guard=False, guard_sensitivity=4.3, guard_strength=1.0, guard_mode='burn_direction',
-                enforce_memory_budget=True, memory_reserve_pct=5.0):
+                enforce_memory_budget=True, memory_reserve_pct=5.0, upscale_sharpness=1,
+                *, sigmas=None, sizes=None, telemetry=None):
+        # Keyword-only, not node inputs: preset nodes (H3 Hi-Res Regenerate) pin the schedule and
+        # the (width, height) upscale stages; the last stage is the target.
+        from .h3_regenerate_telemetry import phase
         import comfy.model_management as mm
         import comfy.model_base
         import comfy.samplers
@@ -293,7 +310,8 @@ class DaSiWaH3TiledUpscale:
         if continuity_context is not None:
             from .h3_upscale_continuity import continuity_plan
             continuity = continuity_plan(video, audio, continuity_context)
-        width, height = target_size(video, scale)
+        stages = [target_size(video, scale)] if sizes is None else [checked_size(video, *s) for s in sizes]
+        width, height = stages[-1]
         if director_guide is not None and not isinstance(director_guide, dict):
             raise ValueError('director_guide must be a MiniMax H3 Director guide.')
         # Director Image Inpaint is a native five-frame I2V pass. Keep its
@@ -355,15 +373,23 @@ class DaSiWaH3TiledUpscale:
         backend = None
         try:
             if selected != 'interpolation':
-                backend = H3LatentUpscaler(selected, device, precision=upscale_precision)
+                backend = H3LatentUpscaler(selected, device, precision=upscale_precision, sharpness=upscale_sharpness)
             halo = backend.temporal_halo if backend is not None else 0
             actual_precision = str(backend.dtype).removeprefix('torch.') if backend is not None else 'not used (interpolation)'
-            for start, end in ranges:
+            sharpness_note = (f'sharpness=t{upscale_sharpness}' if backend is not None and backend.sharpness_tiers
+                              else 'sharpness=n/a (no tiers)')
+            for chunk, (start, end) in enumerate(ranges, 1):
                 mm.throw_exception_if_processing_interrupted()
                 a, z = max(0, start - halo), min(video.shape[2], end + halo)
-                part = video[:, :, a:z]
-                result = (backend.upscale(part, height // 16, width // 16) if backend is not None
-                          else resize_video(part, height // 16, width // 16))
+                result = video[:, :, a:z]
+                for pass_index, (w, h) in enumerate(stages, 1):
+                    if backend is None and (result.shape[-1] * 16, result.shape[-2] * 16) == (w, h):
+                        continue  # Same-size interpolation is a no-op; a learned model at x1 still runs.
+                    with phase(telemetry, 'latent-upscale', pass_index=pass_index, chunk=chunk, chunks=len(ranges),
+                               source_width=result.shape[-1] * 16, source_height=result.shape[-2] * 16,
+                               width=w, height=h):
+                        result = (backend.upscale(result, h // 16, w // 16) if backend is not None
+                                  else resize_video(result, h // 16, w // 16))
                 upscaled[:, :, start:end] = result[:, :, start - a:end - a].to('cpu')
                 del result
         finally:
@@ -381,8 +407,9 @@ class DaSiWaH3TiledUpscale:
             positive = align_continuity_conditioning(positive, upscaled, audio_cpu, continuity)
             if negative is not None:
                 negative = align_continuity_conditioning(negative, upscaled, audio_cpu, continuity, inject_tail=False)
-        report = (f"{video.shape[-1]*16}x{video.shape[-2]*16} → {width}x{height}; "
-                  f"upscale={selected}; precision={actual_precision}; tile={plan['tile_width']}x{plan['tile_height']}px; "
+        via = ''.join(f'{w}x{h} → ' for w, h in stages[:-1])
+        report = (f"{video.shape[-1]*16}x{video.shape[-2]*16} → {via}{width}x{height}; "
+                  f"upscale={selected}; precision={actual_precision}; {sharpness_note}; tile={plan['tile_width']}x{plan['tile_height']}px; "
                   f"overlap={plan['overlap']}px; temporal={len(ranges)} chunks; "
                   f"spatial_tiling={'on' if spatial_tiling else 'off'}; "
                   f"temporal_chunking={'on' if temporal_chunking else 'off'}; "
@@ -397,13 +424,16 @@ class DaSiWaH3TiledUpscale:
                        else '; soft_refine_mask=off')
         if denoise == 0:
             report += '; diffusion skipped (denoise=0)'
+        elif sigmas is not None:
+            report += '; sigmas=[' + ', '.join(f'{float(s):.6g}' for s in sigmas) + ']'
         from .helper_logging import log_dasiwa
         log_dasiwa('MiniMaxH3 Enhanced Upscale', report)
         if denoise == 0:
             result = dict(latent)
             result['samples'] = NestedTensor((upscaled, audio))
             return result, report
-        sigmas = BasicScheduler.execute(model, scheduler, steps, denoise)[0]
+        sigmas = (BasicScheduler.execute(model, scheduler, steps, denoise)[0] if sigmas is None
+                  else torch.as_tensor(sigmas, dtype=torch.float32))
         if sigmas.ndim != 1 or len(sigmas) < 2 or not torch.isfinite(sigmas).all() or (sigmas[:-1] < sigmas[1:]).any():
             raise ValueError('SIGMAS must be a finite, nonincreasing schedule with at least two entries.')
         sampler = sampler if sampler is not None else comfy.samplers.sampler_object(sampler_name)
@@ -419,25 +449,28 @@ class DaSiWaH3TiledUpscale:
             working.set_model_unet_function_wrapper(H3TiledDiffusion(plan['tile_width'], plan['tile_height'], plan['overlap'], coordinates='local'))
         completed = None
         try:
-            for start, end in ranges:
+            for chunk, (start, end) in enumerate(ranges, 1):
                 mm.throw_exception_if_processing_interrupted()
                 a, z = audio_window(video.shape[2], audio.shape[-1], start, end)
                 part = upscaled[:, :, start:end]
                 if continuity is not None and end <= continuity['refine_start_token']:
                     completed = append_video(completed, part, start)
                     continue
-                ac = audio_cpu[..., a:z]
-                chunk_samples = NestedTensor((part, ac))
-                video_mask = continuity_refine_mask(part, start, continuity,
-                    soft=continuity_soft_refine, strength=continuity_mask_strength)
-                mask = NestedTensor((video_mask, torch.zeros_like(ac)))
-                previous = completed
-                pc = prepare_conditioning(positive, start, end, (height // 16, width // 16), previous_video=previous)
-                nc = (prepare_conditioning(negative, start, end, (height // 16, width // 16)) if negative is not None else None)
-                chunk_noise = NestedTensor((full_noise.tensors[0][:, :, start:end], full_noise.tensors[1][..., a:z]))
-                result = sample_chunk(working, pc, nc, cfg, chunk_samples, mask, chunk_noise,
-                                      sampler, sigmas, getattr(noise, 'seed', seed))
-                completed = append_video(completed, result.tensors[0].to('cpu'), start)
+                with phase(telemetry, 'refine', chunk=chunk, chunks=len(ranges),
+                           width=width, height=height, steps=len(sigmas) - 1, cfg=cfg,
+                           spatial_tiling=spatial_tiling, spatial_split=spatial_split):
+                    ac = audio_cpu[..., a:z]
+                    chunk_samples = NestedTensor((part, ac))
+                    video_mask = continuity_refine_mask(part, start, continuity,
+                        soft=continuity_soft_refine, strength=continuity_mask_strength)
+                    mask = NestedTensor((video_mask, torch.zeros_like(ac)))
+                    previous = completed
+                    pc = prepare_conditioning(positive, start, end, (height // 16, width // 16), previous_video=previous)
+                    nc = (prepare_conditioning(negative, start, end, (height // 16, width // 16)) if negative is not None else None)
+                    chunk_noise = NestedTensor((full_noise.tensors[0][:, :, start:end], full_noise.tensors[1][..., a:z]))
+                    result = sample_chunk(working, pc, nc, cfg, chunk_samples, mask, chunk_noise,
+                                          sampler, sigmas, getattr(noise, 'seed', seed))
+                    completed = append_video(completed, result.tensors[0].to('cpu'), start)
         finally:
             # No wrapper escapes into the upstream model; drop execution-local
             # conditioning/layout/tensor references after success or cancellation.

@@ -168,7 +168,7 @@ function dasiwaSeedControlInstall(node) {
     // the spinner is never destroyed mid-hold.
     const input = document.createElement("input"); input.type = "text"; input.inputMode = "numeric"; input.className = "ds-seed-num"; input.style.cssText = "flex:1;min-width:0;text-align:center"; input.value = lastSeedText; input.title = "Unsigned 64-bit seed";
     panelInput = input;
-    input.onchange = event => { const digits = String(event.target.value ?? "").replace(/\D+/g, ""); const value = digits === "" ? "0" : BigInt(digits); if (value < 0n || value > maxSeed) { event.target.value = lastSeedText; return; } lastSeedText = value.toString(); dasiwaSeedControlWriteSeedMirror(lastSeedText); controlState.mode = "fixed"; dasiwaSeedControlRemember(lastSeedText); dasiwaSeedControlEmit(); dasiwaSeedControlRefitFont(); };
+    input.onchange = event => { const digits = String(event.target.value ?? "").replace(/\D+/g, ""); const value = digits === "" ? "0" : BigInt(digits); if (value < 0n || value > maxSeed) { event.target.value = lastSeedText; return; } lastSeedText = value.toString(); dasiwaSeedControlWriteSeedMirror(lastSeedText); controlState.mode = "fixed"; dasiwaSeedControlRemember(lastSeedText); dasiwaSeedControlEmit(); dasiwaSeedControlSyncSwitch(); dasiwaSeedControlRefitFont(); };
     const dasiwaSeedControlStepSeed = delta => { let value = BigInt(lastSeedText || "0") + delta; if (value < 0n) value = maxSeed; else if (value > maxSeed) value = 0n; lastSeedText = value.toString(); input.value = lastSeedText; dasiwaSeedControlWriteSeedMirror(lastSeedText); controlState.mode = "fixed"; dasiwaSeedControlRemember(lastSeedText); dasiwaSeedControlEmit(); dasiwaSeedControlSyncSwitch(); dasiwaSeedControlRefitFont(); };
     const numwrap = document.createElement("div"); numwrap.className = "ds-seed-numwrap";
     const spin = document.createElement("div"); spin.className = "ds-seed-spin";
@@ -256,7 +256,7 @@ function dasiwaSeedControlInstall(node) {
     return 140;
   };
   if (node.addDOMWidget) {
-    const domWidget = node.addDOMWidget("dasiwa_seed_control_ui", "custom", root, { serialize: false, hideOnZoom: false, getHeight: dasiwaSeedControlUiHeight, destroy: () => clearInterval(node.__dasiwaSeedExtPoll) });
+    const domWidget = node.addDOMWidget("dasiwa_seed_control_ui", "custom", root, { serialize: false, hideOnZoom: false, hideInPanel: true, getHeight: dasiwaSeedControlUiHeight, destroy: () => clearInterval(node.__dasiwaSeedExtPoll) });
     // This is a minimum size only. The root follows node resizing so the
     // container query can move rows 2/3 beside the seed field when space exists.
     domWidget.computeSize = () => [DASIWASEED_COMPUTE_SIZE_WIDTH, dasiwaSeedControlUiHeight()];

@@ -32,8 +32,12 @@ if __package__:
         MiniMaxH3SequenceSegment,
     )
     from .nodes.nodes_minimax_h3_tiled_upscale import DaSiWaH3TiledUpscale
+    from .nodes.nodes_minimax_h3_regenerate import DaSiWaH3HiResRegenerate
+    from .nodes.nodes_minimax_h3_derope import DaSiWaH3DeropePrepare, DaSiWaH3DeropeRecover
     from .nodes.nodes_tiled_diffusion import DaSiWaTiledDiffusion
     from .nodes import nodes_system_monitor
+    from .nodes import extra_samplers
+    extra_samplers.register()  # beta57 scheduler in every KSampler/BasicScheduler list
     from .nodes import about  # registers /dasiwa/version route
     from .nodes import input_images  # registers /dasiwa/input-images route
     from .nodes import h3_forge  # registers /dasiwa/h3/forge routes
@@ -80,6 +84,9 @@ if __package__:
         "DaSiWaMiniMaxH3SequencePlan": MiniMaxH3SequencePlan,
         "DaSiWaMiniMaxH3SequenceExecutor": MiniMaxH3SequenceExecutor,
         "DaSiWaH3TiledUpscale": DaSiWaH3TiledUpscale,
+        "DaSiWaH3HiResRegenerate": DaSiWaH3HiResRegenerate,
+        "DaSiWaH3DeropePrepare": DaSiWaH3DeropePrepare,
+        "DaSiWaH3DeropeRecover": DaSiWaH3DeropeRecover,
         "DaSiWaTiledDiffusion": DaSiWaTiledDiffusion,
     }
 
@@ -121,6 +128,9 @@ if __package__:
         "DaSiWaMiniMaxH3SequencePlan": "DaSiWa MiniMax H3 Sequence Plan",
         "DaSiWaMiniMaxH3SequenceExecutor": "DaSiWa MiniMax H3 Sequence Executor",
         "DaSiWaH3TiledUpscale": "MiniMaxH3 Enhanced Upscale",
+        "DaSiWaH3HiResRegenerate": "MiniMaxH3 • Hi-Res Regenerate",
+        "DaSiWaH3DeropePrepare": "MiniMaxH3 • De-rope Prepare",
+        "DaSiWaH3DeropeRecover": "MiniMaxH3 • De-rope Recover",
         "DaSiWaTiledDiffusion": "Tiled Diffusion (Image)",
     }
     log_startup_summary(len(NODE_CLASS_MAPPINGS))
