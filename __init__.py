@@ -15,6 +15,7 @@ if __package__:
     from .nodes.nodes_inpaint import DaSiWa_InpaintCropPrep, DaSiWa_InpaintComposite
     from .nodes.nodes_enhanced_video_combine import DaSiWa_EnhancedVideoCombine
     from .nodes.nodes_seamless_loop import DaSiWa_SeamlessLoop
+    from .nodes.relay_vsr_memory_saver import DaSiWa_RelayVSRMemorySaver
     from .nodes.nodes_minimax_h3_director import MiniMaxH3Director
     from .nodes.nodes_minimax_h3_executor import MiniMaxH3DirectorExecutor
     from .nodes.nodes_minimax_h3_director_guide import MiniMaxH3DirectorGuide
@@ -24,7 +25,7 @@ if __package__:
     from .nodes.h3_continuity.assembly_node import DaSiWaH3ClipAssemble
     from .nodes.h3_continuity.transition import DaSiWaH3TransitionGuide, DaSiWaH3TransitionRender
     from .nodes.h3_continuity import routes as continuity_routes
-    continuity_routes.register_routes(PromptServer.instance)
+    continuity_routes.register_routes(getattr(PromptServer, "instance", None))
     from .nodes.nodes_minimax_h3_cache import MiniMaxH3Cache
     from .nodes.nodes_minimax_h3_sequence import (
         MiniMaxH3SequenceExecutor,
@@ -35,6 +36,12 @@ if __package__:
     from .nodes.nodes_minimax_h3_regenerate import DaSiWaH3HiResRegenerate
     from .nodes.nodes_minimax_h3_derope import DaSiWaH3DeropePrepare, DaSiWaH3DeropeRecover
     from .nodes.nodes_tiled_diffusion import DaSiWaTiledDiffusion
+    from .nodes.ltx_continuity.nodes import DaSiWaLTXContinuityPrepare, DaSiWaLTXContinuityAppend, DaSiWaLTXContinuityPublish
+    from .nodes.ltx_continuity import routes as ltx_continuity_routes
+    ltx_continuity_routes.register_routes(getattr(PromptServer, "instance", None))
+    from .nodes.ltx_director.director import DaSiWaLTXDirector
+    from .nodes.ltx_director.guide import DaSiWaLTXDirectorGuide, DaSiWaLTXDirectorCropGuides
+
     from .nodes import nodes_system_monitor
     from .nodes import extra_samplers
     extra_samplers.register()  # beta57 scheduler in every KSampler/BasicScheduler list
@@ -42,7 +49,7 @@ if __package__:
     from .nodes import input_images  # registers /dasiwa/input-images route
     from .nodes import h3_forge  # registers /dasiwa/h3/forge routes
     from .nodes import refmod_library
-    refmod_library.register_routes(PromptServer.instance)
+    refmod_library.register_routes(getattr(PromptServer, "instance", None))
     from .nodes import lora_info  # registers /dasiwa/ltx2/lorainfo + /dasiwa/ltx2/loraimg
     from .nodes.helper_logging import log_startup_summary
 
@@ -66,6 +73,7 @@ if __package__:
         "DaSiWa_LLMPromptWriter": DaSiWa_LLMPromptWriter,
         "DaSiWa_EnhancedVideoCombine": DaSiWa_EnhancedVideoCombine,
         "DaSiWa_SeamlessLoop": DaSiWa_SeamlessLoop,
+        "DaSiWa_RelayVSRMemorySaver": DaSiWa_RelayVSRMemorySaver,
         "DaSiWa_InpaintCropPrep": DaSiWa_InpaintCropPrep,
         "DaSiWa_InpaintComposite": DaSiWa_InpaintComposite,
         "DaSiWaMiniMaxH3Director": MiniMaxH3Director,
@@ -88,6 +96,13 @@ if __package__:
         "DaSiWaH3DeropePrepare": DaSiWaH3DeropePrepare,
         "DaSiWaH3DeropeRecover": DaSiWaH3DeropeRecover,
         "DaSiWaTiledDiffusion": DaSiWaTiledDiffusion,
+        "DaSiWaLTXContinuityPrepare": DaSiWaLTXContinuityPrepare,
+        "DaSiWaLTXContinuityAppend": DaSiWaLTXContinuityAppend,
+        "DaSiWaLTXContinuityPublish": DaSiWaLTXContinuityPublish,
+        "DaSiWaLTXDirector": DaSiWaLTXDirector,
+        "DaSiWaLTXDirectorGuide": DaSiWaLTXDirectorGuide,
+        "DaSiWaLTXDirectorCropGuides": DaSiWaLTXDirectorCropGuides,
+
     }
 
     NODE_DISPLAY_NAME_MAPPINGS = {
@@ -110,6 +125,7 @@ if __package__:
         "DaSiWa_LLMPromptWriter": "LLM Prompt Writer",
         "DaSiWa_EnhancedVideoCombine": "DaSiWa Enhanced Video Combine",
         "DaSiWa_SeamlessLoop": "Seamless Loop",
+        "DaSiWa_RelayVSRMemorySaver": "DaSiWa RelayVSR Memory Saver",
         "DaSiWa_InpaintCropPrep": "DaSiWa Inpaint Crop Prep",
         "DaSiWa_InpaintComposite": "DaSiWa Inpaint Composite",
         "DaSiWaMiniMaxH3Director": "DaSiWa MiniMax H3 Director",
@@ -132,6 +148,13 @@ if __package__:
         "DaSiWaH3DeropePrepare": "MiniMaxH3 • De-rope Prepare",
         "DaSiWaH3DeropeRecover": "MiniMaxH3 • De-rope Recover",
         "DaSiWaTiledDiffusion": "Tiled Diffusion (Image)",
+        "DaSiWaLTXContinuityPrepare": "LTX Continuity • Prepare",
+        "DaSiWaLTXContinuityAppend": "LTX Continuity • Append & Stage",
+        "DaSiWaLTXContinuityPublish": "LTX Continuity • Publish Export",
+        "DaSiWaLTXDirector": "DaSiWa LTX Director",
+        "DaSiWaLTXDirectorGuide": "DaSiWa LTX Director Guide",
+        "DaSiWaLTXDirectorCropGuides": "DaSiWa LTX Director Crop Guides",
+
     }
     log_startup_summary(len(NODE_CLASS_MAPPINGS))
 else:

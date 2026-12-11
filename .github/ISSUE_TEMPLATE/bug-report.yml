@@ -71,6 +71,7 @@ body:
         - "LLM Prompt Writer"
         - "DaSiWa Enhanced Video Combine"
         - "Seamless Loop"
+        - "DaSiWa RelayVSR Memory Saver"
         - "DaSiWa Inpaint Crop Prep"
         - "DaSiWa Inpaint Composite"
         - "MiniMaxH3 Director"
@@ -89,6 +90,12 @@ body:
         - "MiniMaxH3 • De-rope Prepare"
         - "MiniMaxH3 • De-rope Recover"
         - "Tiled Diffusion (Image)"
+        - "LTX Continuity • Prepare"
+        - "LTX Continuity • Append & Stage"
+        - "LTX Continuity • Publish Export"
+        - "DaSiWa LTX Director"
+        - "DaSiWa LTX Director Guide"
+        - "DaSiWa LTX Director Crop Guides"
         - "Other / general"
     validations:
       required: true

@@ -13,6 +13,11 @@ from av.video.frame import PictureType
 
 FORMAT_NAMES = {"WebM": "webm", "MKV": "matroska", "MP4": "mp4", "Animated WebP": "webp", "Animated AVIF": "avif"}
 DEVICE_TYPES = {"_nvenc": "cuda", "_qsv": "qsv", "_amf": "amf", "_vaapi": "vaapi", "_videotoolbox": "videotoolbox"}
+# What PyAV's implicit RGB -> YUV conversion produces (swscale default: BT.601 matrix, limited range)
+# for sRGB-primaried pixels. Untagged, players guess the matrix from the frame size (BT.709 at HD),
+# which shifted the colours of every HD output; the tags make every player decode what was encoded.
+# Values are the FFmpeg AVCOL_* codes: primaries/transfer BT.709 (1), matrix SMPTE 170M (6), MPEG range (1).
+OUTPUT_COLORS = {"color_primaries": 1, "color_trc": 1, "colorspace": 6, "color_range": 1}
 
 
 def available_encoders():
@@ -107,6 +112,9 @@ def _configure_video_stream(container, encoder, width, height, frame_rate, bit_d
         )
         stream.pix_fmt = hardware_format or ("p010le" if bit_depth == 10 else "nv12")
         stream.codec_context.sw_format = "p010le" if bit_depth == 10 else "nv12"
+    # Callers that re-encode decoded YUV (Continuity assembly, transitions) overwrite these with the source's tags.
+    for key, value in OUTPUT_COLORS.items():
+        setattr(stream.codec_context, key, value)
     return stream
 
 
@@ -220,7 +228,11 @@ def encode_attempt(output_path, container_name, encoder, width, height, frame_ra
     attempt = f"{output_path}.attempt-{uuid.uuid4().hex}"
     container = None
     try:
-        options = {"MP4": {"movflags": "+faststart+use_metadata_tags"}, "Animated WebP": {"loop": "0"}}.get(container_name, {})
+        # FFmpeg 7.1 (PyAV 18) writes MP4 edit-list durations in the movie timescale, so the
+        # default 1000 ticks/s rounds a track length to milliseconds for readers and for the
+        # H3 continuity readback. A 48 kHz movie timescale keeps the sample grid exact.
+        options = {"MP4": {"movflags": "+faststart+use_metadata_tags", "movie_timescale": "48000"},
+                   "Animated WebP": {"loop": "0"}}.get(container_name, {})
         container = av.open(attempt, "w", format=FORMAT_NAMES[container_name], options=options)
         _metadata(container, metadata)
         video = _configure_video_stream(container, encoder, width, height, frame_rate, bit_depth, quality, alpha)
@@ -288,13 +300,16 @@ def transcode_preview(source, destination=None):
         with av.open(source, "r") as input_container:
             input_video = input_container.streams.video[0]
             input_audio = input_container.streams.audio[0] if input_container.streams.audio else None
-            output = av.open(path, "w", format="mp4", options={"movflags": "+faststart"})
+            output = av.open(path, "w", format="mp4", options={"movflags": "+faststart", "movie_timescale": "48000"})
             rate = input_video.average_rate or Fraction(24, 1)
             video = output.add_stream("libx264", rate=rate, options={"preset": "ultrafast", "crf": "24"})
             video.width = input_video.width
             video.height = input_video.height
             video.pix_fmt = "yuv420p"
             video.codec_context.gop_size = max(1, math.ceil(float(rate)))
+            # The preview carries the source's YUV unchanged, so it must carry its colour tags too.
+            for key in OUTPUT_COLORS:
+                setattr(video.codec_context, key, getattr(input_video.codec_context, key))
             audio = None
             if input_audio is not None:
                 audio_rate = input_audio.codec_context.sample_rate or 48000

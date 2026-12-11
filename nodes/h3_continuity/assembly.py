@@ -7,6 +7,25 @@ from fractions import Fraction
 
 log = logging.getLogger(__name__)
 
+# FFmpeg 7.1 (PyAV 18) writes MP4 edit-list durations in the *movie* timescale. At the
+# default 1000 ticks/s an audio track whose length is not a whole millisecond reads back
+# milliseconds short (29 frames = 1.208 s instead of 1.208333 s), which fails the
+# one-sample presentation-duration readback in _verify. A 48 kHz movie timescale keeps
+# both the edit list and the track duration sample-exact; FFmpeg 8 derives this itself.
+MP4_OPTIONS = {"movflags": "+faststart", "movie_timescale": "48000"}
+# Pack exports before 0.5.72 were encoded exactly like the tagged ones (BT.601 matrix, limited
+# range) but untagged (AVCOL_*_UNSPECIFIED = 2); they must still join exports that carry the tags.
+_UNTAGGED_PACK_EXPORT = {"color_primaries": 2, "color_trc": 2, "colorspace": 2}
+_TAGGED_PACK_EXPORT = {"color_primaries": 1, "color_trc": 1, "colorspace": 6}
+
+
+def _comparable_colors(colors):
+    """Colour properties for the join compatibility check only; written tags stay the source's own."""
+    colors = {key: int(value) for key, value in colors.items()}
+    if {key: colors[key] for key in _UNTAGGED_PACK_EXPORT} == _UNTAGGED_PACK_EXPORT:
+        colors.update(_TAGGED_PACK_EXPORT)
+    return colors
+
 
 def _id(value):
     if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", value):
@@ -247,7 +266,7 @@ def _plan(data, store=None, input_root=None, output_root=None, check=None, temp_
             current_colors = {k: getattr(ctx, k) for k in ("color_primaries", "color_trc", "colorspace", "color_range")}
             # Untagged YUV range decodes as limited (MPEG); compare it as such.
             current_colors["color_range"] = current_colors["color_range"] or 1
-            if colors is not None and colors != current_colors:
+            if colors is not None and _comparable_colors(colors) != _comparable_colors(current_colors):
                 raise ValueError("Source color properties differ; normalize explicitly first.")
             colors = current_colors
             duration = stream.duration * stream.time_base if stream.duration is not None else None
@@ -624,7 +643,7 @@ def _write_copy(temporary, plan, check, output_root):
     import av
     from ..helper_pyav_video import _configure_audio_stream
     from .pyav_media import open_media, video_stream
-    with av.open(str(temporary), "w", format="mp4", options={"movflags": "+faststart", "movie_timescale": "48000"}) as output:
+    with av.open(str(temporary), "w", format="mp4", options={**MP4_OPTIONS}) as output:
         video = sound = None
         offset, last_dts, sample_offset = 0, None, 0
         for number, row in enumerate(plan, 1):
@@ -687,7 +706,7 @@ def _write_reencode(temporary, plan, size, count, check, output_root):
     from contextlib import closing
     import av
     from ..helper_pyav_video import _configure_video_stream, _configure_audio_stream
-    with av.open(str(temporary), "w", format="mp4", options={"movflags": "+faststart", "movie_timescale": "48000"}) as output:
+    with av.open(str(temporary), "w", format="mp4", options={**MP4_OPTIONS}) as output:
         # Reuse the exporter configuration, but never its whole-waveform audio API.
         video = _configure_video_stream(output, "libx264", *size, 24, 8, 18)
         video.codec_context.thread_count = 2

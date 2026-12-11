@@ -8,11 +8,17 @@ Civitai lookup by sha256, cached next to the nodepack in lorainfo/<sha256>.json.
 import hashlib
 import json
 import os
+import urllib.parse as urlparse
+import urllib.request
 from pathlib import Path, PureWindowsPath
 
 import folder_paths
 import aiohttp
-from server import PromptServer
+
+try:
+    from ._routes import route_get
+except ImportError:  # standalone import without package context
+    from _routes import route_get
 
 CHUNK_SIZE = 128 * 1024
 CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lorainfo")
@@ -20,6 +26,12 @@ CIVITAI_BY_HASH_URL = "https://civitai.com/api/v1/model-versions/by-hash/{}"
 CIVITAI_BY_HASH_URL_RED = "https://civitai.red/api/v1/model-versions/by-hash/{}"
 CIVITAI_BASE_COM = "https://civitai.com"
 CIVITAI_BASE_RED = "https://civitai.red"
+CIVITAI_HOSTS = ("civitai.com", "civitai.red")
+CIVITAI_LOOKUP_PATH = "/api/v1/model-versions/by-hash/"
+CIVITAI_TIMEOUT = 15
+# By-hash metadata plus a handful of image entries stays far below this; the cap only bounds a
+# hostile or broken response before it reaches json.loads.
+CIVITAI_MAX_BYTES = 4 * 1024 * 1024
 
 
 def civitai_base_url(domain: str) -> str:
@@ -177,17 +189,57 @@ def cache_write(sha: str, data: dict):
         pass
 
 
+def civitai_url_allowed(url: str) -> bool:
+    """True only for a plain https lookup of one sha256 key on the two pinned Civitai hosts.
+
+    The lookup URL is built from a module constant and the sha256 of a local file, so this is a
+    second boundary rather than the place a caller-supplied host would be judged: it refuses
+    non-https, other hosts (including subdomain suffixes), non-standard ports, userinfo, query,
+    fragment, and any key that is not exactly one lowercase sha256 hex digest."""
+    if not isinstance(url, str):
+        return False
+    try:
+        parsed = urlparse.urlsplit(url)
+    except ValueError:
+        return False
+    if (parsed.scheme != "https" or parsed.hostname not in CIVITAI_HOSTS
+            or parsed.port not in (None, 443)
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment):
+        return False
+    if not parsed.path.startswith(CIVITAI_LOOKUP_PATH):
+        return False
+    key = parsed.path[len(CIVITAI_LOOKUP_PATH):]
+    return len(key) == 64 and all(character in "0123456789abcdef" for character in key)
+
+
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """A Civitai redirect would move the lookup to a host this review did not pin."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        return None
+
+
+def civitai_opener():
+    return urllib.request.build_opener(_RefuseRedirects)
+
+
 def fetch_civitai(url: str):
     """Fetch the Civitai by-hash endpoint. Returns the response dict or None.
 
     Sync + monkeypatchable; the route runs it via asyncio.to_thread so a slow
-    network never blocks the event loop.
+    network never blocks the event loop. Only the pinned https Civitai hosts are
+    requested, redirects are refused, and the response body is size-capped.
     """
-    import urllib.request
+    if not civitai_url_allowed(url):
+        return None
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "ComfyUI-DaSiWa-Nodes/0.4"})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            return json.loads(r.read().decode("utf-8"))
+        with civitai_opener().open(req, timeout=CIVITAI_TIMEOUT) as r:
+            body = r.read(CIVITAI_MAX_BYTES + 1)
+        if len(body) > CIVITAI_MAX_BYTES:
+            return None
+        return json.loads(body.decode("utf-8"))
     except Exception:
         return None
 
@@ -230,7 +282,7 @@ def _local_image_url(lora_name: str, path: str):
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
-@PromptServer.instance.routes.get("/dasiwa/ltx2/lorainfo")
+@route_get("/dasiwa/ltx2/lorainfo")
 async def lora_info(request):
     """LoRA info: sha256 + header metadata + cached/live Civitai data."""
     import asyncio
@@ -296,7 +348,7 @@ async def lora_info(request):
     return aiohttp.web.json_response({**info, "status": 200})
 
 
-@PromptServer.instance.routes.get("/dasiwa/ltx2/loraimg")
+@route_get("/dasiwa/ltx2/loraimg")
 async def lora_img(request):
     """Sidecar image next to the LoRA file (same basename, .jpg/.png/.jpeg/.webp)."""
     lora_name = request.rel_url.query.get("lora", "")

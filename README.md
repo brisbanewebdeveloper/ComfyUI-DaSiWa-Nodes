@@ -24,6 +24,7 @@ Use **ComfyUI → Settings → Other → DaSiWa → ...** to enable or disable e
 - ✍️ **Prompt editor:** one free-text field per mode; optional structure, shot/RefMod insertion and reference-label prefill; legacy prompts migrate into that field.
 - 👥 **Forge Cast & People boxes:** find or draw character boxes; editable character/place/style/pose cards, automatic vision reading with a saved opt-out; explicit Idea/Shot changes retain priority. Cards persist in workflows; manual descriptions work without vision.
 - ✨ **Prompt Forge:** review/apply H3 drafts from `models/llm`, Ollama or an OpenAI-compatible server. REF2VA picture buttons combine character, place, style and frame roles, with optional ordered people selections (left/right, top/bottom or front/back; no order picked means the numbers say who is in the picture, not where); Pose and Custom remain exclusive; image-only labelled drafts need no writer vision, while mixed references retain the full REF2VA path. Choose Auto or 1–5 shots with optional per-shot descriptions; continuity retains vision context and inherited definitions. [Model setup and limitations →](docs/minimax_h3_director.md#prompt-forge-optional).
+- 🎞️ **LTX Continuity + DaSiWa LTX Director:** extend an LTX 2.x take from a latent checkpoint (pinned latent/audio tail, appended to the untouched source); the Director is a renamed fork of WhatDreamsCost's timeline editor. [Continuity →](docs/ltx_continuity.md), [Director →](docs/ltx_director.md).
 - ♾️ **Continuity (opt-in):** extend a completed 24-fps H3 video/audio take from a pinned latent checkpoint; Duration controls added seconds, new-take capture is opt-in; separate next-action prompt, explicit source advancement, optional Forge draft. [Wiring and limits →](docs/h3_continuity.md).
 - 📐 **Smart resolution:** Auto/custom aspect, resolution and megapixel presets; input scaling via Torch Resize (Off/Auto/Target/Fit/Fill/Fit+pad/Divisible crop).
 - 💾 **Save/Load packs:** reference files, prompt and RefMod selections; append/overwrite with mode-limit and missing-file checks.
@@ -52,22 +53,24 @@ One node that upscales a completed MiniMax H3 video/audio latent and refines it 
 - Optional Director guide + H3 video VAE re-encode endpoint images at the enlarged resolution; works without a Director.
 - Director **Image Inpaint** is supported as its complete five-frame I2V pass, with interpolation or learned upscale and optional refinement. Decode and extract the still afterward; arbitrary source denoise masks remain unsupported.
 - Continuity: keep Append & Stage before the upscaler and feed it the cumulative latent.
+- Low-VRAM tiling: ComfyUI's memory reservation is sized for one tile (on by default), an optional **prefix** temporal join freezes the previous window's finished tokens instead of crossfading, and optional per-tile reference cropping for video edits.
 
 [Upscaler wiring, sockets, checkpoint selection and limits →](docs/minimax_h3_tiled_upscale.md) · [Continuity setup, source import and timing →](docs/h3_continuity.md)
 
 ### 🔍 MiniMaxH3 • Hi-Res Regenerate
 
-The [Open-H3-Regenerate-2K](https://huggingface.co/Efficient-Large-Model/Open-H3-Regenerate-2K) refine recipe as one node: learned latent upscale to **1080P / 2K / 4K**, then by default three Euler steps at CFG 1 on the published sigmas with the refiner LoRA. It runs on the Enhanced Upscale core, so tiling, temporal windows, Continuity, Director endpoints and the original audio behave the same.
+The [Open-H3-Regenerate-2K](https://huggingface.co/Efficient-Large-Model/Open-H3-Regenerate-2K) refine recipe as one node: learned latent upscale to **1080P / 2K / 4K**, then two Euler steps at CFG 1 from **Refine Start 0.6** on the reference's two-step schedule shape (the published three steps stay available) with the refiner LoRA. It runs on the Enhanced Upscale core, so tiling, temporal windows, Continuity, Director endpoints and the original audio behave the same.
 
 - The LoRA is patched onto a clone of the connected model only; the generation chain stays untouched. Connect the plain H3 model: the merged LoRA already contains LightX2V Turbo and LMS Sharp.
 - The published LoRA has Diffusers keys and is rejected with a hint; convert it to native H3 keys first (DaSiWa Quant Station **Diffusers → H3**, exact or SVD).
 - Near-16:9 drafts get the reference grid (1344×768 → 2560×1440); other aspects keep their aspect at the target's short side. 1080P/4K are computed at 1088/2176 rows like the reference, 4K goes through 2K.
 
 - **Original target:** regenerate at the incoming draft’s exact resolution, without a learned upscaler or resize; the selected CFG-1 refinement still applies. Details can change even though the canvas does not.
-- **Refine strength (`denoise`):** 0–1, default **1** keeps all three published steps. Lower values use the native schedule tail with rounded step counts (`0`/`0.05`: none, `0.2`: one, `0.5`: two). Zero-step tails skip diffusion, not upscaling; LoRA strength is independent and setting it to zero does not disable refinement.
+- **Refine Start (`refine_start`, 0.5.68):** 0–0.909, default **0.6**: two Euler steps from that noise level on the reference two-step shape (0.70 = that schedule exactly). Measured sweet spot 0.70 (most detail while the composition holds), changes from 0.75, invented content at the published 0.909. **0** uses Refine strength below, the maximum runs the full published three steps.
+- **Refine strength (`denoise`):** used when Refine Start is 0. 0–1, 1 keeps all three published steps. Lower values use the native schedule tail with rounded step counts (`0`/`0.05`: none, `0.2`: one, `0.5`: two). Zero-step tails skip diffusion, not upscaling; LoRA strength is independent and setting it to zero does not disable refinement.
 - **2D sharpness:** tiers **1–6**, default **1** = most faithful, **6** = sharpest with slightly more color shift. Ignored by the 3D upscaler, interpolation and **Original** target.
 - **Wiring:** completed sampler AV latent → Hi-Res Regenerate → AV decode → video exporter; connect the plain H3 model and positive conditioning to Hi-Res Regenerate.
-- **Defaults:** 2K target, LoRA strength 1, denoise 1, sharpness tier 1, three Euler steps at CFG 1; spatial tiling on. Outputs the refined AV latent and a text plan, not an encoded video.
+- **Defaults:** 2K target, LoRA strength 1, Refine Start 0.6 (two Euler steps at CFG 1), sharpness tier 1; spatial tiling on. Outputs the refined AV latent and a text plan, not an encoded video.
 - **Processing logs:** LoRA preparation, latent-upscale passes/windows and refinement windows report actual starts, completions, failures or interruption. DEAS 0.2.29 can show these phases under the owning job with node pack 0.5.51; missing telemetry does not change the result.
 
 [Hi-Res Regenerate details →](docs/minimax_h3_tiled_upscale.md#hi-res-regenerate-preset)
@@ -82,7 +85,7 @@ Adds the `beta57` scheduler (core beta with alpha 0.5 / beta 0.7) to every KSamp
 
 ### 🧩 Tiled Diffusion (Image)
 
-MODEL patch for SD/SDXL/Flux-family image checkpoints: every sampling step denoises overlapping tiles (default 1024 px, 128 px overlap) and blends them with positive pyramid weights, so a model samples canvases far larger than its native size without seams. Wire it between the loader and the sampler; ControlNet is not supported. [Details →](docs/tiled_diffusion.md)
+MODEL patch for SD/SDXL/Flux-family image checkpoints and MiniMax H3: every sampling step denoises overlapping tiles (default 1024 px, 128 px overlap) and blends them with positive pyramid weights, so a model samples canvases far larger than its native size without seams. ComfyUI's memory reservation is sized for one tile. Wire it between the loader and the sampler; ControlNet is not supported. [Details →](docs/tiled_diffusion.md)
 
 ---
 
@@ -154,6 +157,14 @@ One `IMAGE` batch in, one `IMAGE` batch out. Choose native **RIFE / FILM** (defa
 - Visible seams may remain with incompatible motion or scene changes; residual temporal discontinuities are logged.
 
 [Usage, model compatibility and references →](docs/seamless_loop.md)
+
+### 🧠 RelayVSR Memory Saver
+
+A MODEL pass-through for ComfyUI's native RelayVSR graphs. Wired between the UNet loader and the KSampler it makes the keyframe model run in small chunks (`RELAY_WAN_CHUNK_TOKENS = 8192`, no cross-chunk keyframe cache), restoring the Core constants after every forward. Low-VRAM GPUs finish ×4 upscales instead of spilling into system RAM (lonecatone23's bench: 23.5 min → 118 s on 8 GB; 21 GB → 14.4 GB peak on a 32 GB card; output within 0.2/255 of native). Without the Core RelayVSR module the node degrades to a pure pass-through and logs once.
+
+*Credit: the chunking constants and benchmark are by **lonecatone23** ([LC Relay VSR Upscale](https://github.com/lonecatone23/ComfyUI_LC_MaskMaker_nodes), [article](https://civitai.red/articles/38504/rip-seedvr2-lc-relay-vsr-is-12x-to-22x-faster)).*
+
+[Usage and guarantees →](docs/relay_vsr_memory_saver.md)
 
 ### 🌀 MiniMax H3 De-rope
 
@@ -332,7 +343,8 @@ A professional-grade watermark tool optimized for image and video batches. It us
 A two-node crop-inpaint-composite pair for any inpainting model. **Inpaint Crop Prep** tight-crops to the mask and scales it for a high-res inpainter; **Inpaint Composite** blends the result back onto the original image.
 
 - **Crop Prep:** Gaussian-blurs the mask, extracts its bounding box (with configurable `grow_px` padding), crops image + mask, and bicubic-scales both to `target_width` × `target_height`. Emits `cropped_image`, `cropped_mask`, and the original-space `bbox_x/y/w/h` so you can composite back. `can_shrink` (default on) allows downscaling; turn it off to keep the crop at least its native size.
-- **Composite:** pastes the inpainted `source` patch back at `(x, y)` with the (auto-rescaled) mask, applying optional **Match Channels** or **Histogram** color correction against the destination region for a seamless blend.
+- **Border-safe blur:** the mask blur extends the mask with its own border values, so a mask that touches the edge of the picture is regenerated all the way to the last pixel instead of leaving an untouched strip there.
+- **Composite:** pastes the inpainted `source` patch back at `(x, y)` with the (auto-rescaled) mask, applying optional **Match Channels** or **Histogram** color correction against the destination region for a seamless blend. A batched `MASK` blends on its first plane, the same plane Crop Prep uses for the bounding box.
 - **Pure PyTorch:** separable Gaussian blur, bicubic resampling, and channel-statistics color matching with no torchvision or extra dependencies.
 
 Wiring:
